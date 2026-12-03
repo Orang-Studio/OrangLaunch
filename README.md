@@ -32,10 +32,6 @@ This launcher is designed to be a modular, modern, and highly customizable Minec
 ## Microsoft (mojang)
 This is achieved by using localhost and microsoft official page. If that fails, then it will use browser to connect. It's safe for you to use this, because the launcher gets the token from the Microsoft servers, not from me! Token is required to indentify if you are legit owner of your account.
 
-## Offline (cracked)
-Simply enter username and boom you have that account, and you can use it only on cracked servers (`offline-mode=false`) and singleplayer. Though, you can't have a custom skin bc you cracked it! 
-I'm not resposible for any legal damage, nor im Mojang or Xbox studios, I use methods that mojang provides to give offline mode.
-
 ## News Hub
 
 The launcher includes a news page that displays every updates, announcements, and community info. It refreshes automatically every start in a clean way.
