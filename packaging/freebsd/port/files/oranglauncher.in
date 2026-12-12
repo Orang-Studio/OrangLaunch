@@ -1,0 +1,42 @@
+#!/bin/sh
+set -eu
+
+PREFIX_DIR="%%PREFIX%%"
+DATADIR="%%DATADIR%%"
+PYTHON_BIN="%%PYTHON_CMD%%"
+
+if [ -d "${DATADIR}/vendor" ]; then
+  export PYTHONPATH="${DATADIR}/vendor${PYTHONPATH:+:${PYTHONPATH}}"
+fi
+
+for p in \
+  "${PREFIX_DIR}/libexec/qt6/QtWebEngineProcess" \
+  "${PREFIX_DIR}/lib/qt6/libexec/QtWebEngineProcess"
+do
+  if [ -x "$p" ]; then
+    export QTWEBENGINEPROCESS_PATH="${QTWEBENGINEPROCESS_PATH:-$p}"
+    break
+  fi
+done
+
+for r in \
+  "${PREFIX_DIR}/share/qt6/resources" \
+  "${PREFIX_DIR}/lib/qt6/resources"
+do
+  if [ -f "$r/qtwebengine_resources.pak" ]; then
+    export QTWEBENGINE_RESOURCES_PATH="${QTWEBENGINE_RESOURCES_PATH:-$r}"
+    break
+  fi
+done
+
+for l in \
+  "${PREFIX_DIR}/share/qt6/translations/qtwebengine_locales" \
+  "${PREFIX_DIR}/lib/qt6/translations/qtwebengine_locales"
+do
+  if [ -d "$l" ]; then
+    export QTWEBENGINE_LOCALES_PATH="${QTWEBENGINE_LOCALES_PATH:-$l}"
+    break
+  fi
+done
+
+exec "${PYTHON_BIN}" "${DATADIR}/launcher.py" "$@"

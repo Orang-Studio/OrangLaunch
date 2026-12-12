@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>OrangLauncher</string>
+  <key>CFBundleExecutable</key>
+  <string>oranglauncher</string>
+  <key>CFBundleIconFile</key>
+  <string>oranglauncher.icns</string>
+  <key>CFBundleIdentifier</key>
+  <string>lt.oranges.OrangLauncher</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>OrangLauncher</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@VERSION@</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.games</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
+  <key>UIDesignRequiresCompatibility</key>
+  <true/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>OrangLauncher uses the local network for Microsoft sign-in callbacks and Minecraft LAN multiplayer discovery.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Minecraft and voice chat mods launched by OrangLauncher may request microphone access.</string>
+  <key>NSHumanReadableCopyright</key>
+  <string>Copyright © Orang Studio. Licensed under GPL-3.0-or-later.</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Modrinth Modpack</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Owner</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>lt.oranges.mrpack</string>
+      </array>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>mrpack</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>OrangLauncher Modpack</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Owner</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>lt.oranges.orangpack</string>
+      </array>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>orangpack</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Horizon Modpack</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Owner</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>lt.oranges.hpack</string>
+      </array>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>hpack</string>
+      </array>
+    </dict>
+  </array>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>lt.oranges.mrpack</string>
+      <key>UTTypeDescription</key>
+      <string>Modrinth Modpack</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.zip-archive</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>mrpack</string>
+        </array>
+        <key>public.mime-type</key>
+        <array>
+          <string>application/x-mrpack</string>
+        </array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>lt.oranges.orangpack</string>
+      <key>UTTypeDescription</key>
+      <string>OrangLauncher Modpack</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.zip-archive</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>orangpack</string>
+        </array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>lt.oranges.hpack</string>
+      <key>UTTypeDescription</key>
+      <string>Horizon Modpack</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.zip-archive</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>hpack</string>
+        </array>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>

@@ -1,0 +1,4 @@
+bin/oranglauncher
+share/applications/oranglauncher.desktop
+share/icons/hicolor/256x256/apps/oranglauncher.png
+share/mime/packages/oranglauncher.xml

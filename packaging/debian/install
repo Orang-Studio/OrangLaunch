@@ -1,0 +1,4 @@
+payload/* usr/lib/oranglauncher/
+assets/oranglauncher.desktop usr/share/applications/
+assets/oranglauncher.xml usr/share/mime/packages/
+assets/oranglauncher.png usr/share/icons/hicolor/256x256/apps/

@@ -1,6 +1,6 @@
 # Welcome to main version of Orange Launcher! 
-# Here is the code for the launcher, written in Python 3.15, PySide6.
-# Recently edited by Adasjusk, 2026-11-22
+# Here is the code for the launcher, written in Python 3.15, PyQTSide6.
+# Recently edited by Adasjusk, 2026-12-12, v10.0.0 (Dragon Fruit)
 
 # imports
 import atexit
@@ -15,6 +15,7 @@ import glob
 import gzip
 import hashlib
 import importlib.util
+import io
 import json
 import math
 import os
@@ -44,25 +45,199 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
 try:
-    import fcntl
+    if sys.platform != "win32":
+        import fcntl
+    else:
+        fcntl = None
 except ImportError:
-    fcntl = None
+    if not TYPE_CHECKING:
+        fcntl = None
 
 # Third-party imports
 try:
     import requests
 except ImportError:
-    requests = None
+    if not TYPE_CHECKING:
+        requests = None
 
 try:
     import minecraft_launcher_lib
     from minecraft_launcher_lib.mod_loader import Neoforge
 except ImportError:
-    minecraft_launcher_lib = None
-    Neoforge = None
+    if not TYPE_CHECKING:
+        minecraft_launcher_lib = None
+        Neoforge = None
+
+
+def _host_os() -> str:
+    sys_name = platform.system().lower()
+    if sys_name.startswith("freebsd") or sys.platform.startswith("freebsd"):
+        return "freebsd"
+    if sys_name == "windows" or sys.platform == "win32":
+        return "windows"
+    if sys_name == "darwin" or sys.platform == "darwin":
+        return "darwin"
+    if sys_name.startswith("linux") or sys.platform.startswith("linux"):
+        return "linux"
+    return sys_name or "linux"
+
+
+def _is_unix_desktop() -> bool:
+    return _host_os() in ("linux", "freebsd", "openbsd", "netbsd", "dragonfly")
+
+
+def _host_arch() -> str:
+    machine = (platform.machine() or "").lower()
+    is_32bit_userland = struct.calcsize("P") == 4
+    if machine in ("x86_64", "amd64", "x64"):
+        return "x86" if is_32bit_userland else "x86_64"
+    if machine in ("i386", "i486", "i586", "i686", "x86"):
+        return "x86"
+    if machine in ("aarch64", "arm64") or machine.startswith("armv8"):
+        return "arm32" if is_32bit_userland else "arm64"
+    if machine.startswith("arm"):
+        return "arm32"
+    if machine in ("riscv64", "riscv64gc"):
+        return "riscv64"
+    return "x86" if is_32bit_userland else (machine or "x86_64")
+
+
+def _is_32bit_arch() -> bool:
+    return _host_arch() in ("x86", "arm32") or struct.calcsize("P") == 4
+
+
+def _release_asset_arch_tag() -> str:
+    return {
+        "x86_64": "x64",
+        "x86": "x86",
+        "arm64": "arm64",
+        "arm32": "arm32",
+        "riscv64": "riscv64",
+    }.get(_host_arch(), _host_arch())
+
+
+def _macos_version_tuple() -> Tuple[int, ...]:
+    if _host_os() != "darwin":
+        return ()
+    with contextlib.suppress(Exception):
+        ver = platform.mac_ver()[0]
+        if ver:
+            return tuple(int(p) for p in ver.split(".")[:3] if p.isdigit())
+    return ()
+
+
+def _platform_summary() -> str:
+    os_labels = {
+        "linux": "Linux",
+        "freebsd": "FreeBSD",
+        "darwin": "macOS",
+        "windows": "Windows",
+    }
+    os_label = os_labels.get(_host_os(), platform.system())
+    if _host_os() == "darwin":
+        mver = _macos_version_tuple()
+        if mver:
+            os_label = f"macOS {'.'.join(str(x) for x in mver)}"
+    arch = _host_arch()
+    bits = "32-bit" if _is_32bit_arch() else "64-bit"
+    return f"{os_label} {arch} ({bits})"
+
+
+def _patch_minecraft_launcher_lib():
+    if minecraft_launcher_lib is None:
+        return
+    try:
+        import minecraft_launcher_lib._helper as _mlib_helper
+        import minecraft_launcher_lib.utils as _mlib_utils
+        if getattr(_mlib_helper, "_orang_patched", False):
+            return
+
+        _orig_parse_single_rule = _mlib_helper.parse_single_rule
+
+        def _orang_parse_single_rule(rule: Any, options: Any) -> bool:
+            os_spec = rule.get("os")
+            if not os_spec:
+                return _orig_parse_single_rule(rule, options)
+            if rule.get("action") == "allow":
+                fail_val = False
+            elif rule.get("action") == "disallow":
+                fail_val = True
+            else:
+                return _orig_parse_single_rule(rule, options)
+
+            host_os = _host_os()
+            host_arch = _host_arch()
+
+            for os_key, os_value in os_spec.items():
+                if os_key == "name":
+                    if os_value == "windows" and host_os != "windows":
+                        return fail_val
+                    elif os_value == "osx" and host_os != "darwin":
+                        return fail_val
+                    elif os_value == "linux" and host_os not in ("linux", "freebsd"):
+                        return fail_val
+                    elif os_value == "freebsd" and host_os != "freebsd":
+                        return fail_val
+                elif os_key == "arch":
+                    val = str(os_value).lower()
+                    if val == "x86" and host_arch != "x86":
+                        return fail_val
+                    elif val in ("x86_64", "amd64", "x64") and host_arch != "x86_64":
+                        return fail_val
+                    elif val in ("arm64", "aarch64") and host_arch != "arm64":
+                        return fail_val
+                    elif val in ("arm32", "arm") and host_arch != "arm32":
+                        return fail_val
+                    elif val == "riscv64" and host_arch != "riscv64":
+                        return fail_val
+                elif os_key == "version":
+                    if not re.match(os_value, _mlib_helper.get_os_version()):
+                        return fail_val
+
+            for features_key in rule.get("features", {}).keys():
+                if features_key == "has_custom_resolution" and not options.get("customResolution", False):
+                    return fail_val
+                elif features_key == "is_demo_user" and not options.get("demo", False):
+                    return fail_val
+                elif features_key == "has_quick_plays_support" and options.get("quickPlayPath") is None:
+                    return fail_val
+                elif features_key == "is_quick_play_singleplayer" and options.get("quickPlaySingleplayer") is None:
+                    return fail_val
+                elif features_key == "is_quick_play_multiplayer" and options.get("quickPlayMultiplayer") is None:
+                    return fail_val
+                elif features_key == "is_quick_play_realms" and options.get("quickPlayRealms") is None:
+                    return fail_val
+
+            return not fail_val
+
+        _mlib_helper.parse_single_rule = _orang_parse_single_rule
+        _orig_get_os_version = _mlib_helper.get_os_version
+
+        def _orang_get_os_version() -> str:
+            if _host_os() == "darwin":
+                mac_v = platform.mac_ver()[0]
+                if mac_v:
+                    return mac_v
+            return _orig_get_os_version()
+
+        _mlib_helper.get_os_version = _orang_get_os_version
+        setattr(_mlib_helper, "_orang_patched", True)
+        _orig_is_supported = _mlib_utils.is_platform_supported
+
+        def _orang_is_platform_supported() -> bool:
+            if _host_os() == "freebsd":
+                return True
+            return _orig_is_supported()
+
+        _mlib_utils.is_platform_supported = _orang_is_platform_supported
+    except Exception as e:
+        print(f"[compat] minecraft_launcher_lib multi-arch patch skipped: {e}")
+
+
+_patch_minecraft_launcher_lib()
 
 try:
     from cryptography.fernet import Fernet
@@ -71,11 +246,12 @@ try:
     from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
     ENCRYPTION_AVAILABLE = True
 except ImportError:
-    Fernet = hashes = Ed25519PublicKey = PBKDF2HMAC = None
+    if not TYPE_CHECKING:
+        Fernet = hashes = Ed25519PublicKey = PBKDF2HMAC = None
     ENCRYPTION_AVAILABLE = False
 
 try:
-    from PySide6 import QtCore, QtGui, QtWidgets
+    from PySide6 import QtCore, QtGui, QtNetwork, QtWidgets
     from PySide6.QtCore import QObject, QPointF, QRect, QSize, Qt, QTimer, Signal
     QT_AVAILABLE = True
 except Exception:
@@ -89,7 +265,7 @@ except Exception:
         def __getattr__(self, name):
             return _QtPlaceholder
 
-    QtCore = QtGui = QtWidgets = _QtNamespace()
+    QtCore = QtGui = QtNetwork = QtWidgets = _QtNamespace()
     Qt = _QtNamespace()
     QObject = QTimer = QSize = QPointF = QRect = _QtPlaceholder
 
@@ -99,15 +275,16 @@ except Exception:
 try:
     from PySide6 import QtWebEngineCore, QtWebEngineWidgets
 except Exception:
-    QtWebEngineWidgets = QtWebEngineCore = None
-
+    if not TYPE_CHECKING:
+        QtWebEngineWidgets = QtWebEngineCore = None
 try:
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 except Exception:
-    QMediaPlayer = QAudioOutput = None
+    if not TYPE_CHECKING:
+        QMediaPlayer = QAudioOutput = None
 
 os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "hide"
-_NEOFORGE_COMPAT = [None]
+_NEOFORGE_COMPAT: List[Any] = [None]
 
 
 def _NeoforgeCompat():
@@ -246,12 +423,14 @@ def get_resource_path():
         return Path(__file__).parent
 def find_resource(relative_path):
     base_path = get_resource_path()
-    resource_path = base_path / relative_path
-    if resource_path.exists():
-        return resource_path
-    alt_path = Path(relative_path)
-    if alt_path.exists():
-        return alt_path
+    candidates = [
+        base_path / relative_path,
+        base_path.parent / "Resources" / relative_path,
+        Path(relative_path),
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
     return None
 def _app_data_dir():
     system = platform.system()
@@ -263,15 +442,11 @@ def _app_data_dir():
         base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
     return base / "OrangStudio" / "OrangLauncher"
 
-
 DATA_DIR = _app_data_dir()
 CACHE_DIR = DATA_DIR / "cache"
 _LEGACY_DIRS = (Path.home() / ".config" / "oranglauncher", Path.home() / ".local" / "share" / "oranglauncher")
 _LEGACY_CACHE_DIR = Path.home() / ".cache" / "oranglauncher"
-
-
-_MIGRATION_ERRORS = []
-
+_MIGRATION_ERRORS: List[str] = []
 
 def _move_path(src, dst):
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -521,7 +696,7 @@ class MinecraftInstance:
         return len([d for d in self.saves_dir.iterdir() if d.is_dir()])
     
 # Change this to the current version
-CURRENT_VERSION = "9.0.2"
+CURRENT_VERSION = "10.0.0"
 # If you fork, at least leave some credit in the code, thanks.
 # I'm not getting paid for this. Please don't sell this or use it for profit. 
 # I worked hard on this and I want to keep it free for everyone.
@@ -556,33 +731,64 @@ def check_for_updates():
             data = response.json()
             tag_name = data.get("tag_name", "")
             latest_version = tag_name.lstrip("v")
-            compare_version = latest_version.replace("-Linux", "")
-            current_compare = CURRENT_VERSION.replace("-Linux", "") 
+            compare_version = latest_version.replace("-Linux", "").replace("-FreeBSD", "").replace("-macOS", "").replace("-Darwin", "")
+            current_compare = CURRENT_VERSION.replace("-Linux", "").replace("-FreeBSD", "").replace("-macOS", "").replace("-Darwin", "")
 
             if _parse_version(compare_version) > _parse_version(current_compare):
                 download_url = None
                 assets = data.get("assets", [])
-                
-                for asset in assets:
-                    if asset["name"] == "launcher_x64_linux.tar.gz":
-                        download_url = asset["browser_download_url"]
-                        break
-                
-                if not download_url:
-                     for asset in assets:
-                         if "linux" in asset["name"].lower() and asset["name"].endswith(".tar.gz"):
-                             download_url = asset["browser_download_url"]
-                             break
+                host_os = _host_os()
+                arch_tag = _release_asset_arch_tag()
+                os_tag = {"windows": "win", "darwin": "macos"}.get(host_os, host_os)
 
-                if not download_url:
+                preferred_names = []
+                if host_os in ("linux", "freebsd"):
+                    preferred_names = [
+                        f"launcher_{arch_tag}_{os_tag}_{compare_version}.tar.gz",
+                        f"launcher_{arch_tag}_{os_tag}.tar.gz",
+                    ]
+                elif host_os == "darwin":
+                    preferred_names = [
+                        f"launcher_{arch_tag}_macos_{compare_version}.tar.gz",
+                        f"launcher_{arch_tag}_macos.tar.gz",
+                        f"OrangLauncher-{compare_version}-{arch_tag}.dmg",
+                        f"OrangLauncher-{compare_version}-universal.dmg",
+                    ]
+                elif host_os == "windows":
+                    if _host_arch() in ("arm64", "arm32"):
+                        preferred_names = [f"launcher_arms_win_{compare_version}.zip", "launcher_arms_win.zip"]
+                    else:
+                        preferred_names = [f"launcher_x86_win_{compare_version}.zip", "launcher_x86_win.zip"]
+
+                for target_name in preferred_names:
                     for asset in assets:
-                        if asset["name"].endswith(".zip") and "source" not in asset["name"]:
+                        if asset["name"] == target_name:
                             download_url = asset["browser_download_url"]
                             break
-                
+                    if download_url:
+                        break
+
+                if not download_url and host_os in ("linux", "freebsd", "darwin"):
+                    for asset in assets:
+                        aname = asset["name"].lower()
+                        if (
+                            os_tag in aname
+                            and (f"_{arch_tag}_" in aname or f"-{arch_tag}." in aname)
+                            and (aname.endswith(".tar.gz") or (host_os == "darwin" and aname.endswith(".dmg")))
+                        ):
+                            download_url = asset["browser_download_url"]
+                            break
+
+                if not download_url and host_os == "windows":
+                    for asset in assets:
+                        aname = asset["name"].lower()
+                        if aname.endswith(".zip") and "win" in aname and "source" not in aname:
+                            download_url = asset["browser_download_url"]
+                            break
+
                 if not download_url:
                     download_url = data.get("zipball_url")
-                
+
                 if download_url:
                     return True, latest_version, download_url, data.get("body", "")
         return False, CURRENT_VERSION, None, None
@@ -593,7 +799,7 @@ def check_for_updates():
     # the logic for the update
 def perform_update(download_url, launcher_root):
     if download_url == "AUR":
-        terminals = ["gnome-terminal", "konsole", "xfce4-terminal", "mate-terminal", "xterm", "kitty", "alacritty"]
+        terminals = ["gnome-terminal", "konsole", "xfce4-terminal", "mate-terminal", "xterm", "kitty", "alacritty", "ghostty"]
         opened = False
         for t in terminals:
             if shutil.which(t):
@@ -615,10 +821,13 @@ def perform_update(download_url, launcher_root):
              messagebox.showinfo(_qt_t("QT_UPDATE_TITLE", "Update"), _qt_t("QT_UPDATE_MANUAL", "Please run 'yay -S oranglauncher-bin' in your terminal to update."))
         return
 
+    update_file: Optional[Path] = None
+    extract_path: Optional[Path] = None
     try:
         print(f"Downloading update from {download_url}...")
+        is_dmg = download_url.lower().endswith(".dmg")
         is_tar_gz = download_url.endswith(".tar.gz")
-        filename = "update.tar.gz" if is_tar_gz else "update.zip"
+        filename = "update.dmg" if is_dmg else ("update.tar.gz" if is_tar_gz else "update.zip")
         update_file = CACHE_DIR / filename
         update_file.parent.mkdir(parents=True, exist_ok=True)
         with _http_session.get(download_url, stream=True) as response:
@@ -626,12 +835,25 @@ def perform_update(download_url, launcher_root):
             with open(update_file, "wb") as f:
                 for chunk in response.iter_content(chunk_size=8192):
                     f.write(chunk)
+        if is_dmg and _host_os() == "darwin":
+            subprocess.Popen(["open", str(update_file)])
+            messagebox.showinfo(_qt_t("QT_UPDATE_TITLE", "Update"), f"Downloaded macOS disk image to:\n{update_file}\n\nDrag OrangLauncher.app to Applications to finish updating.")
+            return
+        if _host_os() == "darwin" and not os.access(str(launcher_root), os.W_OK):
+            subprocess.Popen(["open", "-R", str(update_file)])
+            messagebox.showinfo(
+                _qt_t("QT_UPDATE_TITLE", "Update"),
+                f"Downloaded update to:\n{update_file}\n\n"
+                f"macOS blocked in-place modification of '{launcher_root}'. "
+                f"Replace OrangLauncher.app manually or grant permission under "
+                f"System Settings -> Privacy & Security -> App Management.",
+            )
+            return
                 # temp directory for extraction
         extract_path = CACHE_DIR / "update_temp"
         if extract_path.exists():
             shutil.rmtree(extract_path)
         extract_path.mkdir(parents=True, exist_ok=True)
-        
         if is_tar_gz:
             with tarfile.open(update_file, "r:gz") as tar:
                 tar.extractall(path=extract_path)
@@ -647,30 +869,39 @@ def perform_update(download_url, launcher_root):
             update_source = extract_path
             
         update_script = CACHE_DIR / "apply_update.sh"
+        is_compiled = getattr(sys, "frozen", False) or "__compiled__" in globals()
         python_exe = sys.executable
         main_script = Path(launcher_root) / "launcher.py"
-        # this is brittle
-        script_content = f"""#!/bin/bash
+        launch_bin = Path(launcher_root) / "launcher.bin"
+        if is_compiled and launch_bin.exists():
+            app_bundle = next((p for p in Path(launcher_root).resolve().parents if p.suffix == ".app"), None)
+            if _host_os() == "darwin" and app_bundle is not None:
+                restart_cmd = f'open -n "{app_bundle}" &'
+            else:
+                restart_cmd = f'"{launch_bin}" &'
+        else:
+            restart_cmd = f'"{python_exe}" "{main_script}" &'
+        script_content = f"""#!/bin/sh
         sleep 2
         echo "Updating OrangLauncher..."
-        cp -r "{update_source}"/* "{launcher_root}/"
+        cp -R "{update_source}"/* "{launcher_root}/"
         rm -rf "{extract_path}"
         rm -f "{update_file}"
         rm -f "$0"
         cd "{launcher_root}"
-        "{python_exe}" "{main_script}" &
+        {restart_cmd}
         """
         with open(update_script, "w") as f:
             f.write(script_content)
         os.chmod(update_script, 0o755)
-        subprocess.Popen(["/bin/bash", str(update_script)])
+        subprocess.Popen(["/bin/sh", str(update_script)])
         sys.exit(0)
     except Exception as e:
         messagebox.showerror(_qt_t("QT_UPDATE_FAILED", "Update failed"), _qt_t("QT_UPDATE_FAILED_MSG", "Failed to perform update:\n{error}").format(error=e))
         with contextlib.suppress(Exception):
-            if 'update_file' in locals() and update_file.exists():
+            if update_file is not None and update_file.exists():
                 update_file.unlink()
-            if 'extract_path' in locals() and extract_path.exists():
+            if extract_path is not None and extract_path.exists():
                 shutil.rmtree(extract_path)
 
 # ui components
@@ -688,13 +919,45 @@ def _install_java_pm_or_download(major: int, status_fn, done_fn):
             if latest_remote is not None and ver is not None and ver < latest_remote:
                 return False, p
             return True, p
+        # check Homebrew on macOS
+        if _host_os() == "darwin" and shutil.which("brew"):
+            brew_pkg = f"openjdk@{major}"
+            if subprocess.run(["brew", "info", brew_pkg], capture_output=True).returncode == 0:
+                status_fn(_qt_t("QT_JAVA_TRY_PM", "Trying {command}…").format(command=f"brew install {brew_pkg}"))
+                r = subprocess.run(["brew", "install", brew_pkg], capture_output=True, text=True)
+                if r.returncode == 0:
+                    ok_latest, _ = _is_installed_up_to_date()
+                    if ok_latest or find_java_executable(major):
+                        done_fn(True, _qt_t("QT_JAVA_INSTALLED_VIA", "Installed via {manager} ({pkg})").format(manager="Homebrew", pkg=brew_pkg))
+                        return
+        # check FreeBSD pkg
+        if _host_os() == "freebsd" and shutil.which("pkg"):
+            pkg = f"openjdk{major}"
+            if subprocess.run(["pkg", "rquery", "%v", pkg], capture_output=True).returncode == 0:
+                status_fn(_qt_t("QT_JAVA_TRY_PM", "Trying {command}…").format(command=f"pkg install -y {pkg}"))
+                elev = ["pkexec"] if shutil.which("pkexec") else (["doas"] if shutil.which("doas") else (["sudo", "-n"] if shutil.which("sudo") else []))
+                if getattr(os, "geteuid", lambda: -1)() == 0:
+                    elev = []
+                r = subprocess.run(elev + ["pkg", "install", "-y", pkg], capture_output=True, text=True)
+                if r.returncode == 0:
+                    ok_latest, _ = _is_installed_up_to_date()
+                    if ok_latest or find_java_executable(major):
+                        done_fn(True, _qt_t("QT_JAVA_INSTALLED_VIA", "Installed via {manager} ({pkg})").format(manager="pkg", pkg=pkg))
+                        return
+            done_fn(False, f"Run 'sudo pkg install {pkg}' on FreeBSD to install Java {major}")
+            return
         # check pacman
         if shutil.which("pacman"):
-            pkg = f"jre{major}-openjdk" if major >= 11 else "jre8-openjdk"
-            status_fn(_qt_t("QT_JAVA_TRY_PM", "Trying {command}…").format(command=f"pacman -S {pkg}"))
-            r = subprocess.run(["pkexec", "pacman", "-S", "--noconfirm", "--needed", pkg],
-                               capture_output=True, text=True)
-            if r.returncode == 0:
+            pkg = f"jre{major}-openjdk"
+            if subprocess.run(["pacman", "-Si", pkg], capture_output=True).returncode != 0:
+                info = subprocess.run(["pacman", "-Si", "jdk-openjdk"], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"}).stdout
+                pkg = "jdk-openjdk" if re.search(rf"^Version\s*:\s*{major}\.", info, re.MULTILINE) else ""
+            r = None
+            if pkg:
+                status_fn(_qt_t("QT_JAVA_TRY_PM", "Trying {command}…").format(command=f"pacman -S {pkg}"))
+                r = subprocess.run(["pkexec", "pacman", "-S", "--noconfirm", "--needed", pkg],
+                                   capture_output=True, text=True)
+            if r is not None and r.returncode == 0:
                 ok_latest, _ = _is_installed_up_to_date()
                 if ok_latest:
                     done_fn(True, _qt_t("QT_JAVA_INSTALLED_VIA", "Installed via {manager} ({pkg})").format(manager="pacman", pkg=pkg))
@@ -712,13 +975,104 @@ def _install_java_pm_or_download(major: int, status_fn, done_fn):
                 if ok_latest:
                     done_fn(True, _qt_t("QT_JAVA_INSTALLED_VIA", "Installed via {manager} ({pkg})").format(manager="apt", pkg=pkg))
                     return
-        # Adoptium download (patched the java2shell somehow maybe, my friend said about it)
+        # check dnf (Fedora/RHEL)
+        if shutil.which("dnf"):
+            pkg = f"java-{major}-openjdk" if major != 8 else "java-1.8.0-openjdk"
+            if subprocess.run(["dnf", "info", pkg], capture_output=True).returncode == 0:
+                status_fn(_qt_t("QT_JAVA_TRY_PM", "Trying {command}…").format(command=f"dnf install -y {pkg}"))
+                r = subprocess.run(["pkexec", "dnf", "install", "-y", pkg], capture_output=True, text=True)
+                if r.returncode == 0:
+                    ok_latest, _ = _is_installed_up_to_date()
+                    if ok_latest:
+                        done_fn(True, _qt_t("QT_JAVA_INSTALLED_VIA", "Installed via {manager} ({pkg})").format(manager="dnf", pkg=pkg))
+                        return
+        # check xbps-install (Void Linux)
+        if shutil.which("xbps-install"):
+            pkg = f"openjdk{major}-jre"
+            if subprocess.run(["xbps-query", "-R", pkg], capture_output=True).returncode != 0:
+                pkg = f"openjdk{major}"
+            if subprocess.run(["xbps-query", "-R", pkg], capture_output=True).returncode == 0:
+                status_fn(_qt_t("QT_JAVA_TRY_PM", "Trying {command}…").format(command=f"xbps-install -Sy {pkg}"))
+                r = subprocess.run(["pkexec", "xbps-install", "-Sy", pkg], capture_output=True, text=True)
+                if r.returncode == 0:
+                    ok_latest, _ = _is_installed_up_to_date()
+                    if ok_latest:
+                        done_fn(True, _qt_t("QT_JAVA_INSTALLED_VIA", "Installed via {manager} ({pkg})").format(manager="xbps", pkg=pkg))
+                        return
+        # Adoptium / BellSoft Liberica download (patched the java2shell somehow maybe, my friend said about it)
         status_fn(_qt_t("QT_JAVA_DOWNLOADING_FROM", "Downloading Java {major} from Adoptium…").format(major=major))
         path = download_java_runtime(major, progress_callback=lambda p, m: status_fn(m))
         if path:
             done_fn(True, _qt_t("QT_JAVA_DOWNLOADED_TO", "Downloaded to {path}").format(path=path))
         else:
             done_fn(False, _qt_t("QT_JAVA_DL_FAILED", "Failed - check your internet connection"))
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _cargo_tool(name):
+    exe = name + (".exe" if platform.system() == "Windows" else "")
+    local = Path.home() / ".cargo" / "bin" / exe
+    return shutil.which(name) or (str(local) if local.is_file() else "")
+
+
+def rust_version():
+    cargo = _cargo_tool("cargo")
+    if cargo:
+        with contextlib.suppress(Exception):
+            r = subprocess.run([cargo, "--version"], capture_output=True, text=True, timeout=20)
+            if r.returncode == 0:
+                return r.stdout.strip()
+    return ""
+
+
+def _install_rust(status_fn, done_fn):
+    def work():
+        try:
+            rustup = _cargo_tool("rustup")
+            if rustup:
+                status_fn(_qt_t("QT_JAVA_TRY_PM", "Trying {command}…").format(command="rustup update stable"))
+                r = subprocess.run([rustup, "update", "stable"], capture_output=True, text=True)
+            else:
+                host_os = _host_os()
+                host_arch = _host_arch()
+                triple_map = {
+                    ("linux", "x86_64"): "x86_64-unknown-linux-gnu",
+                    ("linux", "x86"): "i686-unknown-linux-gnu",
+                    ("linux", "arm64"): "aarch64-unknown-linux-gnu",
+                    ("linux", "arm32"): "armv7-unknown-linux-gnueabihf",
+                    ("linux", "riscv64"): "riscv64gc-unknown-linux-gnu",
+                    ("freebsd", "x86_64"): "x86_64-unknown-freebsd",
+                    ("freebsd", "arm64"): "aarch64-unknown-freebsd",
+                    ("windows", "x86_64"): "x86_64-pc-windows-msvc",
+                    ("windows", "x86"): "i686-pc-windows-msvc",
+                    ("windows", "arm64"): "aarch64-pc-windows-msvc",
+                    ("darwin", "x86_64"): "x86_64-apple-darwin",
+                    ("darwin", "arm64"): "aarch64-apple-darwin",
+                }
+                triple = triple_map.get((host_os, host_arch))
+                if not triple:
+                    raise RuntimeError(f"Unsupported Rustup target: {host_os}/{host_arch}")
+                name = "rustup-init.exe" if host_os == "windows" else "rustup-init"
+                url = f"https://static.rust-lang.org/rustup/dist/{triple}/{name}"
+                status_fn(_qt_t("QT_RUST_DOWNLOADING", "Downloading Rust..."))
+                data = _http_session.get(url, timeout=120)
+                data.raise_for_status()
+                sums = _http_session.get(url + ".sha256", timeout=30)
+                sums.raise_for_status()
+                if hashlib.sha256(data.content).hexdigest() != sums.text.split()[0].lower():
+                    raise RuntimeError("SHA-256 mismatch")
+                with tempfile.TemporaryDirectory() as tmp:
+                    installer = Path(tmp) / name
+                    installer.write_bytes(data.content)
+                    installer.chmod(0o755)
+                    status_fn(_qt_t("QT_RUST_INSTALLING", "Installing Rust..."))
+                    r = subprocess.run([str(installer), "-y", "--no-modify-path", "--profile", "minimal"], capture_output=True, text=True,
+                                       env={**os.environ, "RUSTUP_INIT_SKIP_PATH_CHECK": "yes"})
+            if r.returncode != 0:
+                raise RuntimeError((r.stderr or r.stdout).strip()[-300:])
+            done_fn(True, rust_version())
+        except Exception as e:
+            done_fn(False, str(e))
     threading.Thread(target=work, daemon=True).start()
 
 
@@ -984,7 +1338,7 @@ def _toggle_discord_rpc(launcher):
 def _get_settings_path():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     return DATA_DIR / "launcher_config.json"
-_ADV_CACHE = {}
+_ADV_CACHE: Dict[str, Any] = {}
 _ADV_LOADED = [False]
 def _adv_all():
     if not _ADV_LOADED[0]:
@@ -1170,11 +1524,7 @@ class StreamCapture:
     def get_buffer_content(self) -> str:
         return ''.join(self.buffer)
         
-
-
-_DEBUG_CAPTURE = {"active": False, "log_file": None, "stdout": None, "stderr": None}
-
-
+_DEBUG_CAPTURE: Dict[str, Any] = {"active": False, "log_file": None, "stdout": None, "stderr": None}
 # logging directory for debug logs
 def _launcher_log_dir():
     log_dir = DATA_DIR / "logs"
@@ -1219,7 +1569,7 @@ def _debug_mode_saved():
             return bool(json.loads(config_path.read_text(encoding="utf-8")).get("debug_mode_enabled", False))
     return False
 
- # crash report writing, submit to the  if you can
+ # crash report writing
 def _write_crash_report(kind, text):
     try:
         log_dir = _launcher_log_dir()
@@ -1302,7 +1652,6 @@ def _toggle_debug_mode(launcher):
         launcher._current_log_file = _start_debug_capture()
     else:
         _stop_debug_capture()
-
 
 # modpack things 
 class ModrinthPackImporter:
@@ -1617,7 +1966,7 @@ class ModrinthPackImporter:
     def _download_from_modrinth(self, project_id, minecraft_version, mod_loader, mods_dir, mod_name):
         try:
             api_url = f"https://api.modrinth.com/v2/project/{project_id}/version"
-            headers = {"User-Agent": "OrangeLauncher/1.0"}
+            headers = {"User-Agent": "OrangeLauncher/10.0"}
             print(f"[MRPACK] Querying Modrinth API for {mod_name} (MC {minecraft_version}, {mod_loader})...")
             response = _http_session.get(api_url, headers=headers, timeout=30)
             response.raise_for_status()
@@ -1766,8 +2115,6 @@ def import_modpack(mrpack_path, launcher=None):
 
 class CurseForgePackImporter:
 
-    CURSEFORGE_API = "https://api.curseforge.com/v1"
-
     def __init__(self, launcher=None):
         self.launcher = launcher
         self.instance_mgr = get_instance_manager()
@@ -1811,6 +2158,9 @@ class CurseForgePackImporter:
             if loader_id.startswith("forge-"):
                 loader_name = "forge"
                 loader_version = loader_id[len("forge-"):]
+            elif loader_id.startswith("neoforge-"):
+                loader_name = "neoforge"
+                loader_version = loader_id[len("neoforge-"):]
             elif loader_id.startswith("fabric-"):
                 loader_name = "fabric"
                 loader_version = loader_id[len("fabric-"):]
@@ -1823,11 +2173,16 @@ class CurseForgePackImporter:
             overrides_dir_name = manifest.get("overrides", "overrides")
             overrides_dir = temp_dir / overrides_dir_name
 
+            base_name, n = pack_name, 1
+            while self.instance_mgr.get_instance_by_name(pack_name):
+                n += 1
+                pack_name = f"{base_name} {n}"
             instance = MinecraftInstance(
                 name=pack_name,
                 version=mc_version,
                 mod_loader=loader_name,
                 ram="4G",
+                loader_version=loader_version,
             )
             instance.create_directories()
             self.instance_mgr.add_instance(instance)
@@ -1844,31 +2199,27 @@ class CurseForgePackImporter:
 
             required_mods = [f for f in files if f.get("required", True)]
             optional_mods = [f for f in files if not f.get("required", True)]
-            # Curse is a shit company and they don't want people to download mods without an API key, so we have to check for that
-            api_key = os.environ.get("CURSEFORGE_API_KEY", "")
-            downloaded = 0
-            failed_ids = []
-            if api_key and required_mods:
-                self._log(f"[CurseForge] API key found, attempting to download {len(required_mods)} mods...")
-                for mod_file in required_mods:
-                    project_id = mod_file.get("projectID")
-                    file_id = mod_file.get("fileID")
-                    try:
-                        url = f"{self.CURSEFORGE_API}/mods/{project_id}/files/{file_id}/download-url"
-                        resp = _http_session.get(url, headers={"x-api-key": api_key}, timeout=10)
-                        if resp.status_code == 200:
-                            dl_url = resp.json().get("data")
-                            if dl_url:
-                                r = _http_session.get(dl_url, timeout=60)
-                                fname = dl_url.split("/")[-1].split("?")[0] or f"{project_id}-{file_id}.jar"
-                                (instance.mods_dir / fname).write_bytes(r.content)
-                                downloaded += 1
-                                continue
-                    except Exception as e:
-                        self._log(f"[CurseForge] Failed to download {project_id}/{file_id}: {e}")
-                    failed_ids.append((project_id, file_id))
-            else:
-                failed_ids = [(f["projectID"], f["fileID"]) for f in required_mods]
+            def fetch(entry):
+                try:
+                    url = f"{CURSEFORGE_FILES_API}/{int(entry['projectID'])}/files/{int(entry['fileID'])}/download"
+                    r = _http_session.get(url, headers=_CF_HEADERS, timeout=120)
+                    r.raise_for_status()
+                    fname = os.path.basename(urllib.parse.unquote(urllib.parse.urlsplit(r.url).path))
+                    dest = instance.mods_dir
+                    if not fname.lower().endswith((".jar", ".zip")):
+                        raise RuntimeError(f"unexpected file {fname}")
+                    if fname.lower().endswith(".zip"):
+                        with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+                            dest = instance.shaderpacks_dir if any(n.startswith("shaders/") for n in zf.namelist()) else instance.resourcepacks_dir
+                    dest.mkdir(parents=True, exist_ok=True)
+                    (dest / fname).write_bytes(r.content)
+                    return None
+                except Exception as e:
+                    self._log(f"[CurseForge] Failed to download {entry.get('projectID')}/{entry.get('fileID')}: {e}")
+                    return entry
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                failed_ids = [x for x in pool.map(fetch, required_mods) if x is not None]
+            downloaded = len(required_mods) - len(failed_ids)
 
             self.instance_mgr.save_instances()
 
@@ -1880,7 +2231,7 @@ class CurseForgePackImporter:
             ]
             if failed_ids:
                 summary_parts.append(
-                    "\n" + _qt_t("QT_CF_MANUAL", "{n} mod(s) need manual download (no API key or download failed).\nSet CURSEFORGE_API_KEY env var, or download mods manually from CurseForge\nand place them in: {path}").format(n=len(failed_ids), path=instance.mods_dir)
+                    "\n" + _qt_t("QT_CF_MANUAL", "{n} mod(s) could not be downloaded. Get them from CurseForge\nand place them in: {path}").format(n=len(failed_ids), path=instance.mods_dir)
                 )
             if optional_mods:
                 summary_parts.append(_qt_t("QT_CF_OPTIONAL", "Optional mods not included: {n}").format(n=len(optional_mods)))
@@ -1902,10 +2253,7 @@ def import_curseforge_pack(zip_path, launcher=None):
 MODRINTH_API_BASE = "https://api.modrinth.com/v2"
 _MODRINTH_CHANNEL_RANK = {"release": 0, "beta": 1, "alpha": 2}
 
-
 def order_modrinth_versions(versions):
-  #  order Modrinth versions by preference: stable releases first, then beta,
-  #  then alpha, and newest first within each channel.
     ordered = sorted(versions or [], key=lambda v: v.get("date_published") or "", reverse=True)
     ordered.sort(key=lambda v: _MODRINTH_CHANNEL_RANK.get(
         (v.get("version_type") or "release").lower(), 3))
@@ -1913,7 +2261,6 @@ def order_modrinth_versions(versions):
 
 
 def pick_modrinth_version(versions):
-    # best version to install from an already game-version/loader-filtered list.
     ordered = order_modrinth_versions(versions)
     return ordered[0] if ordered else None
 
@@ -2059,10 +2406,8 @@ class ModrinthUpdater:
 
     def choose_best_version(self, versions: List[Dict], loader: str, game_version: str, aggressive: bool = False) -> Optional[Dict]:
         loader_l = loader.lower() if loader else ''
-
         rq_nums = self._parse_numeric_ver(game_version) if game_version else None
         rq_major_minor = (rq_nums[0], rq_nums[1]) if rq_nums else None
-
         exact_matches = []
         newer_or_equal_patch = []
         older_patch = []
@@ -2119,7 +2464,7 @@ class ModrinthUpdater:
         if aggressive:
             loader_matches = [v for v in versions if loader_l in [l.lower() for l in v.get('loaders', [])] and _is_version_compatible(v, game_version)]
             if loader_matches:
-                # Stable channel first, newest within it - see pick_modrinth_version.
+                # stable ch first
                 best = pick_modrinth_version(loader_matches)
                 self._log(f"[Modrinth] Aggressive mode: selected {best.get('version_number')}")
                 return best
@@ -2158,11 +2503,7 @@ class ModrinthUpdater:
         hits = self.search_projects(query)
         if not hits:
             info = self._extract_info_from_jar(local_jar)
-            tried = []
-            if info.get('id'):
-                tried.append(info.get('id'))
-            if info.get('name'):
-                tried.append(info.get('name'))
+            tried: List[str] = [val for val in (info.get('id'), info.get('name')) if val]
             for q in tried:
                 self._log(f"[Modrinth] No search hits for normalized filename, trying jar metadata query: {q}")
                 hits = self.search_projects(q)
@@ -2299,11 +2640,7 @@ class ModrinthUpdater:
         hits = self.search_projects(query)
         if not hits:
             info = self._extract_info_from_jar(local_jar)
-            tried = []
-            if info.get('id'):
-                tried.append(info.get('id'))
-            if info.get('name'):
-                tried.append(info.get('name'))
+            tried: List[str] = [val for val in (info.get('id'), info.get('name')) if val]
             for q in tried:
                 self._log(f"[Modrinth] No search hits for normalized filename, trying jar metadata query: {q} [check]")
                 hits = self.search_projects(q)
@@ -2555,7 +2892,7 @@ class InstanceManager:
                     if resp.status_code == 200:
                         latest_release = resp.json().get("latest", {}).get("release")
             if not latest_release:
-                latest_release = "26.1.2"
+                latest_release = "26.4"
             default_instance = MinecraftInstance(
                 name="Latest Release",
                 version=latest_release,
@@ -2568,7 +2905,7 @@ class InstanceManager:
             print(f"Error creating default instance: {e}")
             default_instance = MinecraftInstance(
                 name="Latest Release",
-                version="26.1.2",
+                version="26.4",
                 mod_loader="vanilla",
                 ram="4G"
             )
@@ -2622,7 +2959,7 @@ class InstanceManager:
                 return instance
         return None
     def create_instance(self, name: str, version: str, mod_loader: str = "vanilla",
-                       ram: str = "4G", java_args: str = None, loader_version: str = None) -> Optional[MinecraftInstance]:
+                       ram: str = "4G", java_args: Optional[str] = None, loader_version: Optional[str] = None) -> Optional[MinecraftInstance]:
         if self.get_instance_by_name(name):
             raise ValueError(f"Instance with name '{name}' already exists")
         instance = MinecraftInstance(
@@ -2794,7 +3131,7 @@ class MojangVersionManager:
         return snapshots[0] if snapshots else None
 
 class GameProfile:
-    def __init__(self, profile_id=None, name="New Profile", version="26.1.2", 
+    def __init__(self, profile_id=None, name="New Profile", version="26.4", 
                  mod_loader="None", game_dir=None, java_args=None, 
                  resolution_width=None, resolution_height=None, 
                  ram="2G", icon="default", created=None, last_used=None,
@@ -2886,7 +3223,7 @@ class GameProfileManager:
         except Exception as e:
             print(f"Error saving game profiles: {e}")
     def create_default_profile(self):
-        latest_version = "26.1.2"
+        latest_version = "26.4"
         try:
             latest = self.version_manager.get_latest_release()
             if latest:
@@ -2902,7 +3239,7 @@ class GameProfileManager:
         self.profiles[default_profile.id] = default_profile
         self.selected_profile_id = default_profile.id
         self.save_profiles()
-    def create_profile(self, name=None, version="26.1.2", mod_loader="None"):
+    def create_profile(self, name=None, version="26.4", mod_loader="None"):
         if name is None:
             counter = 1
             while f"Profile {counter}" in [p.name for p in self.profiles.values()]:
@@ -3118,7 +3455,7 @@ def set_selected_profile(profile_name):
     if profile:
         return manager.set_selected_profile(profile.id)
     return False
-def create_profile(name=None, version="26.1.2", mod_loader="None"):
+def create_profile(name=None, version="26.4", mod_loader="None"):
     return get_game_profile_manager().create_profile(name, version, mod_loader)
 def delete_profile_by_name(name):
     manager = get_game_profile_manager()
@@ -3265,17 +3602,78 @@ def java2shell_mitigation_args(java_exe: str, log_fn=None) -> List[str]:
         return ["-XX:-UseBASE64Intrinsics"]
     return []
 
+def _is_java_32bit(java_bin: Optional[str]) -> bool:
+    if not java_bin:
+        return _is_32bit_arch()
+    _, raw = _probe_java_info(java_bin)
+    if not raw:
+        return _is_32bit_arch()
+    low = raw.lower()
+    if "64-bit" in low or "aarch64" in low or "riscv64" in low:
+        return False
+    if "32-bit" in low or "i386" in low or "i586" in low or "i686" in low or "client vm" in low:
+        return True
+    return _is_32bit_arch()
+
+
 def _adoptium_platform() -> Tuple[str, str]:
-    os_name = {"linux": "linux", "darwin": "mac", "win32": "windows"}.get(sys.platform, "linux")
-    machine = platform.machine().lower()
-    arch = "aarch64" if machine in ("aarch64", "arm64") else "x64"
+    os_map = {"linux": "linux", "darwin": "mac", "windows": "windows", "freebsd": "freebsd"}
+    os_name = os_map.get(_host_os(), "linux")
+    arch_map = {
+        "x86_64": "x64",
+        "x86": "x32",
+        "arm64": "aarch64",
+        "arm32": "arm",
+        "riscv64": "riscv64",
+    }
+    arch = arch_map.get(_host_arch(), "x64")
     return os_name, arch
+
+
+def _fetch_liberica_release(java_major: int) -> Optional[Dict[str, Any]]:
+    host_os = _host_os()
+    host_arch = _host_arch()
+    if host_os not in ("linux", "windows", "darwin"):
+        return None
+    os_param = "macos" if host_os == "darwin" else host_os
+    arch_info = {
+        "x86_64": ("x86", "64"),
+        "x86": ("x86", "32"),
+        "arm64": ("arm", "64"),
+        "arm32": ("arm", "32"),
+    }.get(host_arch)
+    if not arch_info:
+        return None
+    arch_param, bitness = arch_info
+    pkg_type = "zip" if host_os == "windows" else "tar.gz"
+    for bundle in (("jdk", "jre") if java_major >= 27 else ("jre", "jdk")):
+        url = (
+            f"https://api.bell-sw.com/v1/liberica/releases"
+            f"?version-feature={java_major}&os={os_param}&arch={arch_param}&bitness={bitness}"
+            f"&bundle-type={bundle}&package-type={pkg_type}&version-modifier=latest"
+        )
+        try:
+            resp = _http_session.get(url, timeout=10)
+            if resp.status_code != 200:
+                continue
+            items = resp.json()
+            if isinstance(items, list) and items:
+                it = items[0]
+                if it.get("downloadUrl"):
+                    return it
+        except Exception:
+            break
+    return None
+
+
 def _fetch_latest_adoptium_version(java_major: int) -> Optional[Tuple[int, ...]]:
     now = time.monotonic()
     cached = _ADOPTIUM_LATEST_CACHE.get(java_major)
     if cached and (now - cached[0]) < _ADOPTIUM_LATEST_TTL_SECS:
         return cached[1]
     os_name, arch = _adoptium_platform()
+    if os_name == "freebsd":
+        return None
     parsed = None
     for image_type in ("jre", "jdk"):
         api_url = (
@@ -3296,11 +3694,39 @@ def _fetch_latest_adoptium_version(java_major: int) -> Optional[Tuple[int, ...]]
                 break
         except Exception:
             break
+    if parsed is None and _is_32bit_arch():
+        lib = _fetch_liberica_release(java_major)
+        if lib:
+            ver_raw = str(lib.get("version") or "")
+            if ver_raw.startswith("8u"):
+                m = re.match(r"^8u(\d+)", ver_raw)
+                parsed = (8, 0, int(m.group(1)), 0) if m else None
+            else:
+                parsed = _parse_java_version_tuple(ver_raw.split("+", 1)[0])
     if parsed is not None:
         _ADOPTIUM_LATEST_CACHE[java_major] = (now, parsed)
     return parsed
 
+JAVA_MAJORS = (8, 17, 21, 25, 27)
+_MOJANG_JAVA_MAJOR: Dict[str, int] = {}
+
+
+def fetch_required_java_version(mc_version: str) -> int:
+    if mc_version not in _MOJANG_JAVA_MAJOR:
+        with contextlib.suppress(Exception):
+            url = next((v.url for v in get_available_versions_detailed() if v.id == mc_version and v.url), None)
+            if url:
+                resp = _http_session.get(url, timeout=10)
+                resp.raise_for_status()
+                major = int((resp.json().get("javaVersion") or {}).get("majorVersion") or 0)
+                if major:
+                    _MOJANG_JAVA_MAJOR[mc_version] = 17 if major == 16 else major
+    return get_required_java_version(mc_version)
+
+
 def get_required_java_version(mc_version: str) -> int:
+    if mc_version in _MOJANG_JAVA_MAJOR:
+        return _MOJANG_JAVA_MAJOR[mc_version]
     v = _mc_version_tuple(mc_version)
     if v >= (26, 0):
         return 25
@@ -3324,14 +3750,24 @@ def find_java_executable(java_major: int) -> Optional[str]:
     explicit_candidates = list(managed_paths) + [
         f"/usr/lib/jvm/java-{java_major}-openjdk/bin/java",
         f"/usr/lib/jvm/java-{java_major}-openjdk-amd64/bin/java",
+        f"/usr/lib/jvm/java-{java_major}-openjdk-i386/bin/java",
         f"/usr/lib/jvm/java-{java_major}-openjdk-arm64/bin/java",
+        f"/usr/lib/jvm/java-{java_major}-openjdk-armhf/bin/java",
+        f"/usr/lib/jvm/java-{java_major}-openjdk-riscv64/bin/java",
         f"/usr/lib/jvm/temurin-{java_major}-jre/bin/java",
         f"/usr/lib/jvm/temurin-{java_major}-jdk/bin/java",
         f"/usr/lib/jvm/temurin-{java_major}/bin/java",
         f"/usr/lib/jvm/java-{java_major}/bin/java",
+        f"/usr/local/openjdk{java_major}/bin/java",
+        f"/usr/local/openjdk{java_major}-jre/bin/java",
+        f"/usr/local/bootstrap-openjdk{java_major}/bin/java",
         f"/usr/local/lib/jvm/java-{java_major}/bin/java",
         f"/Library/Java/JavaVirtualMachines/temurin-{java_major}.jdk/Contents/Home/bin/java",
         f"/Library/Java/JavaVirtualMachines/jdk-{java_major}.jdk/Contents/Home/bin/java",
+        f"/opt/homebrew/opt/openjdk@{java_major}/libexec/openjdk.jdk/Contents/Home/bin/java",
+        f"/usr/local/opt/openjdk@{java_major}/libexec/openjdk.jdk/Contents/Home/bin/java",
+        f"/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home/bin/java",
+        f"/usr/local/opt/openjdk/libexec/openjdk.jdk/Contents/Home/bin/java",
     ]
     explicit_set = set(explicit_candidates)
     managed_reals = {os.path.realpath(p) for p in managed_paths}
@@ -3339,7 +3775,11 @@ def find_java_executable(java_major: int) -> Optional[str]:
     for pattern in (
         "/usr/lib/jvm/*/bin/java",
         "/usr/local/lib/jvm/*/bin/java",
+        "/usr/local/openjdk*/bin/java",
         "/Library/Java/JavaVirtualMachines/*/Contents/Home/bin/java",
+        str(Path.home() / "Library" / "Java" / "JavaVirtualMachines" / "*" / "Contents" / "Home" / "bin" / "java"),
+        "/opt/homebrew/opt/openjdk*/libexec/openjdk.jdk/Contents/Home/bin/java",
+        "/usr/local/opt/openjdk*/libexec/openjdk.jdk/Contents/Home/bin/java",
     ):
         with contextlib.suppress(Exception):
             discovered.extend(glob.glob(pattern))
@@ -3365,9 +3805,15 @@ def find_java_executable(java_major: int) -> Optional[str]:
             if ver[0] != java_major:
                 continue
             safe = not _is_java_vulnerable_java2shell(ver, raw)
-            rank = (1 if safe else 0, ver, 1 if real in managed_reals else 0)
+            # On Apple Silicon macOS (including Tahoe), strongly prefer native arm64 JVMs over Rosetta x86_64 JVMs
+            native_arch_bonus = 1
+            if _host_os() == "darwin" and _host_arch() == "arm64":
+                low_raw = (raw or "").lower()
+                if "x86_64" in low_raw or "amd64" in low_raw or p.startswith("/usr/local/opt/"):
+                    native_arch_bonus = 0
+            rank = (1 if safe else 0, native_arch_bonus, ver, 1 if real in managed_reals else 0)
         elif p in explicit_set:
-            rank = (0, (java_major, 0, 0, 0), 1 if real in managed_reals else 0)
+            rank = (0, 0, (java_major, 0, 0, 0), 1 if real in managed_reals else 0)
         else:
             continue
         if best_rank is None or rank > best_rank:
@@ -3378,11 +3824,19 @@ def find_java_executable(java_major: int) -> Optional[str]:
 def download_java_runtime(java_major: int, progress_callback=None) -> Optional[str]:
     os_name, arch = _adoptium_platform()
     exe_name = "java.exe" if sys.platform == "win32" else "java"
+    if os_name == "freebsd":
+        if progress_callback:
+            progress_callback(0, f"On FreeBSD, install OpenJDK {java_major} via: pkg install openjdk{java_major}")
+        print(f"[Java] Adoptium does not publish FreeBSD binaries. Install via: sudo pkg install openjdk{java_major}")
+        return None
     try:
         if progress_callback:
             progress_callback(0, _qt_t("QT_JAVA_FETCH_INFO", "Fetching Java {major} download info...").format(major=java_major))
-        releases = None
-        for image_type in ("jre", "jdk"):
+        download_url = None
+        filename = f"java-{java_major}.tar.gz"
+        checksum_sha256 = ""
+        checksum_sha1 = ""
+        for image_type in (("jdk", "jre") if java_major >= 27 else ("jre", "jdk")):
             api_url = (
                 f"https://api.adoptium.net/v3/assets/latest/{java_major}/hotspot"
                 f"?os={os_name}&architecture={arch}&image_type={image_type}"
@@ -3393,14 +3847,19 @@ def download_java_runtime(java_major: int, progress_callback=None) -> Optional[s
             resp.raise_for_status()
             data = resp.json()
             if data:
-                releases = data
-                break
-        if not releases:
-            return None
-        binary = releases[0].get("binary", {})
-        pkg = binary.get("package", {})
-        download_url = pkg.get("link")
-        filename = pkg.get("name", f"java-{java_major}.tar.gz")
+                binary = data[0].get("binary", {})
+                pkg = binary.get("package", {})
+                download_url = pkg.get("link")
+                filename = pkg.get("name", filename)
+                checksum_sha256 = str(pkg.get("checksum") or "").lower()
+                if download_url:
+                    break
+        if not download_url:
+            liberica = _fetch_liberica_release(java_major)
+            if liberica:
+                download_url = liberica.get("downloadUrl")
+                filename = liberica.get("filename") or filename
+                checksum_sha1 = str(liberica.get("sha1") or "").lower()
         if not download_url:
             return None
         JAVA_RUNTIMES_DIR.mkdir(parents=True, exist_ok=True)
@@ -3419,6 +3878,12 @@ def download_java_runtime(java_major: int, progress_callback=None) -> Optional[s
                         if total and progress_callback:
                             pct = 5 + int((downloaded / total) * 80)
                             progress_callback(pct, _qt_t("QT_JAVA_DOWNLOADING_PCT", "Downloading Java {major}... {percent}%").format(major=java_major, percent=pct))
+        if checksum_sha256 and _horizon_sha256_file(dest_archive) != checksum_sha256:
+            dest_archive.unlink(missing_ok=True)
+            raise RuntimeError("SHA-256 mismatch")
+        if checksum_sha1 and LwjglManager._sha1(dest_archive) != checksum_sha1:
+            dest_archive.unlink(missing_ok=True)
+            raise RuntimeError("SHA-1 mismatch")
         if progress_callback:
             progress_callback(85, _qt_t("QT_JAVA_EXTRACTING", "Extracting Java {major}...").format(major=java_major))
         extract_dir = JAVA_RUNTIMES_DIR / f"java-{java_major}_extract"
@@ -3427,7 +3892,7 @@ def download_java_runtime(java_major: int, progress_callback=None) -> Optional[s
         extract_dir.mkdir(parents=True, exist_ok=True)
         if filename.endswith(".tar.gz") or filename.endswith(".tgz"):
             with tarfile.open(dest_archive, "r:gz") as tar:
-                tar.extractall(extract_dir)
+                tar.extractall(extract_dir, filter="data")
         elif filename.endswith(".zip"):
             with zipfile.ZipFile(dest_archive) as zf:
                 zf.extractall(extract_dir)
@@ -3473,7 +3938,7 @@ def resolve_java_for_instance(instance, mc_version: str, log_fn=None) -> str:
                         f"CVE-2026-114938 (Java2Shell). Consider updating or switching Java runtime to Automatic."
                     )
                 return resolved_custom
-    required = get_required_java_version(mc_version)
+    required = fetch_required_java_version(mc_version)
     found = find_java_executable(required)
     latest_remote = _fetch_latest_adoptium_version(required)
     if found:
@@ -3639,20 +4104,54 @@ def is_version_valid(version_id):
 def get_available_mod_loaders():
     return ["None", "Forge", "Fabric", "Quilt"]
 def get_ram_options():
+    if _is_32bit_arch():
+        return ["512M", "768M", "1G", "1536M"]
     return ["1G", "2G", "3G", "4G", "6G", "8G", "12G", "16G", "24G", "32G", "64G", "128G", "256G", "512G", "1T"]
 
 # I WANT TO ROB your ram
 def _get_system_ram_mb() -> int:
-    with contextlib.suppress(Exception):
-        with open('/proc/meminfo') as f:
-            for line in f:
-                if line.startswith('MemTotal:'):
-                    return int(line.split()[1]) // 1024
-    return 8192
+    host_os = _host_os()
+    if host_os == "linux":
+        with contextlib.suppress(Exception):
+            with open('/proc/meminfo') as f:
+                for line in f:
+                    if line.startswith('MemTotal:'):
+                        return int(line.split()[1]) // 1024
+    elif host_os == "freebsd":
+        with contextlib.suppress(Exception):
+            out = subprocess.run(["sysctl", "-n", "hw.physmem"], capture_output=True, text=True, timeout=3).stdout.strip()
+            if out.isdigit():
+                return int(out) // (1024 * 1024)
+    elif host_os == "darwin":
+        with contextlib.suppress(Exception):
+            out = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=3).stdout.strip()
+            if out.isdigit():
+                return int(out) // (1024 * 1024)
+    elif host_os == "windows":
+        with contextlib.suppress(Exception):
+            class _MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+            st = _MEMORYSTATUSEX()
+            st.dwLength = ctypes.sizeof(st)
+            windll = getattr(ctypes, "windll", None)
+            if windll is not None and windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+                return int(st.ullTotalPhys // (1024 * 1024))
+    return 2048 if _is_32bit_arch() else 8192
 
 # prism I love you, but modrinth is a shit in 2026 on linux.
 LWJGL_META_INDEX_URL = "https://meta.prismlauncher.org/v1/org.lwjgl3/index.json"
 LWJGL_META_VERSION_URL = "https://meta.prismlauncher.org/v1/org.lwjgl3/{ver}.json"
+LWJGL_MAVEN_BASE_URL = "https://repo1.maven.org/maven2"
 LWJGL_FALLBACK_VERSIONS = ["3.4.3", "3.4.2", "3.4.1", "3.3.6", "3.3.3", "3.3.2", "3.3.1", "3.2.2", "3.2.1", "3.1.6", "3.1.2"]
 LWJGL_MODE_STOCK = "stock"
 LWJGL_MODE_AUTO = "auto"
@@ -3660,25 +4159,41 @@ LWJGL_MIN_GOOD = (3, 3, 3)
 
 
 def _lwjgl_os_name():
-    system = platform.system()
-    if system == "Windows":
+    host_os = _host_os()
+    if host_os == "windows":
         return "windows"
-    if system == "Darwin":
+    if host_os == "darwin":
         return "osx"
+    if host_os == "freebsd":
+        return "freebsd"
     return "linux"
 
 # I would love to have riscv processor
 def _lwjgl_arch_suffix():
-    machine = platform.machine().lower()
-    if machine in ("aarch64", "arm64"):
+    arch = _host_arch()
+    if arch == "arm64":
         return "arm64"
-    if machine.startswith("arm"):
+    if arch == "arm32":
         return "arm32"
-    if machine in ("riscv64",):
+    if arch == "riscv64":
         return "riscv64"
-    if machine in ("i386", "i686", "x86"):
+    if arch == "x86":
         return "x86"
     return ""
+
+
+def _needs_arch_lwjgl_override():
+    os_name = _lwjgl_os_name()
+    arch = _lwjgl_arch_suffix()
+    if os_name == "freebsd":
+        return True
+    if os_name == "linux" and arch in ("arm64", "arm32", "riscv64"):
+        return True
+    if os_name == "osx" and (arch == "arm64" or _macos_version_tuple() >= (26, 0)):
+        return True
+    if os_name == "windows" and arch in ("arm64", "x86"):
+        return True
+    return False
 
 
 def _version_tuple(text):
@@ -3753,12 +4268,48 @@ class LwjglManager:
                 allowed = rule.get("action") == "allow"
         return allowed
 
+    @staticmethod
+    def _maven_clean_version(version):
+        ver = str(version or "").strip()
+        m = re.match(r"^(\d+\.\d+\.\d+)", ver)
+        return m.group(1) if m else ver
+
+    def _freebsd_native_artifacts(self, core_libs):
+        natives = []
+        seen = set()
+        for name, _url, _sha1, _is_native in core_libs:
+            parts = name.split(":")
+            if len(parts) < 3 or parts[0] != "org.lwjgl":
+                continue
+            mod = parts[1]
+            if "natives-" in mod or mod in seen:
+                continue
+            seen.add(mod)
+            maven_ver = self._maven_clean_version(parts[2])
+            if _version_tuple(maven_ver) < (3, 3, 4):
+                continue
+            jar_url = f"{LWJGL_MAVEN_BASE_URL}/org/lwjgl/{mod}/{maven_ver}/{mod}-{maven_ver}-natives-freebsd.jar"
+            sha1 = None
+            with contextlib.suppress(Exception):
+                r_sha = _http_session.get(jar_url + ".sha1", timeout=8)
+                if r_sha.status_code == 200:
+                    cand = r_sha.text.strip().split()[0].lower()
+                    if re.fullmatch(r"[0-9a-f]{40}", cand):
+                        sha1 = cand
+            natives.append((f"org.lwjgl:{mod}-natives-freebsd:{maven_ver}", jar_url, sha1, True))
+        return natives
+
     def applicable_libraries(self, meta):
         os_name = _lwjgl_os_name()
         arch = _lwjgl_arch_suffix()
         libs = []
         for lib in meta.get("libraries", []):
-            if not self._rules_allow(lib.get("rules")):
+            rules = lib.get("rules")
+            if os_name == "freebsd":
+                # Prism meta has no FreeBSD rule entries; collect OS-independent core jars and resolve Maven Central natives-freebsd.
+                if rules and not self._rules_allow(rules):
+                    continue
+            elif not self._rules_allow(rules):
                 continue
             name = lib.get("name", "")
             artifact = (lib.get("downloads") or {}).get("artifact")
@@ -3778,11 +4329,15 @@ class LwjglManager:
                         continue
                 libs.append((name, artifact["url"], artifact.get("sha1"), is_native))
             if natives and classifiers:
-                key = natives.get(os_name)
+                key = (natives.get(f"{os_name}-{arch}") if arch else None) or natives.get(os_name)
                 if key and key in classifiers:
                     cls = classifiers[key]
                     if cls.get("url"):
                         libs.append((name + ":" + key, cls["url"], cls.get("sha1"), True))
+        if os_name == "freebsd":
+            has_freebsd_natives = any(is_nat for _, _, _, is_nat in libs)
+            if not has_freebsd_natives:
+                libs.extend(self._freebsd_native_artifacts(libs))
         return libs
 
     @staticmethod
@@ -3807,9 +4362,13 @@ class LwjglManager:
             ok = target.exists() and (not sha1 or self._sha1(target) == sha1)
             if not ok:
                 log(f"[LWJGL] Downloading {filename}")
+                missing_optional_native = False
                 for attempt in range(3):
                     try:
                         r = _http_session.get(url, timeout=60, stream=True)
+                        if r.status_code == 404 and is_native and _lwjgl_os_name() == "freebsd":
+                            missing_optional_native = True
+                            break
                         r.raise_for_status()
                         tmp = target.with_suffix(target.suffix + ".part")
                         with open(tmp, "wb") as f:
@@ -3823,6 +4382,9 @@ class LwjglManager:
                         break
                     except Exception as e:
                         log(f"[LWJGL] retry {attempt + 1} for {filename}: {e}")
+                if missing_optional_native:
+                    log(f"[LWJGL] Skipping optional FreeBSD native not published on Maven Central: {filename}")
+                    continue
                 if not ok:
                     raise RuntimeError(f"Could not download LWJGL library {filename}")
             if progress_fn:
@@ -3878,11 +4440,34 @@ class LwjglManager:
     def choose_auto(self, stock_version, major):
         if major != 3 or not stock_version:
             return None
-        if _lwjgl_os_name() == "windows":
+        os_name = _lwjgl_os_name()
+        arch = _lwjgl_arch_suffix()
+        if os_name == "linux" and arch == "x86":
+            # Upstream LWJGL 3 does not publish 32-bit Linux x86 native jars.
             return None
-        if _version_tuple(stock_version) >= LWJGL_MIN_GOOD:
-            return None
-        candidates = [v for v in self.list_versions() if _version_tuple(v)[:2] == (3, 3)]
+        needs_arch = _needs_arch_lwjgl_override()
+        stock_t = _version_tuple(stock_version)
+        if not needs_arch:
+            if os_name == "windows":
+                return None
+            if stock_t >= LWJGL_MIN_GOOD:
+                return None
+        versions = self.list_versions()
+        is_macos_tahoe = (os_name == "osx" and _macos_version_tuple() >= (26, 0))
+        min_ver = (3, 3, 6) if (os_name == "freebsd" or arch == "riscv64" or is_macos_tahoe) else LWJGL_MIN_GOOD
+        if os_name == "freebsd":
+            # Maven Central FreeBSD natives use clean semver tags (avoid -mojang suffixes).
+            clean = [v for v in versions if "-" not in v]
+            if clean:
+                versions = clean
+        if stock_t[:2] == (3, 4):
+            candidates = [v for v in versions if _version_tuple(v)[:2] == (3, 4) and _version_tuple(v) >= min_ver]
+            if candidates:
+                return candidates[0]
+        candidates = [v for v in versions if _version_tuple(v)[:2] == (3, 3) and _version_tuple(v) >= min_ver]
+        if candidates:
+            return candidates[0]
+        candidates = [v for v in versions if _version_tuple(v) >= min_ver]
         return candidates[0] if candidates else None
 
     @staticmethod
@@ -3917,12 +4502,26 @@ def get_lwjgl_manager():
 
 
 def _find_shared_library(names):
-    system = platform.system()
+    host_os = _host_os()
+    host_arch = _host_arch()
     candidates = []
-    # it works on linux but idk if it works on macos
-    if system == "Linux":
-        dirs = ["/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu",
-                "/usr/local/lib", "/usr/lib/i386-linux-gnu", "/lib", "/lib64", "/run/current-system/sw/lib"]
+    # it works on linux and freebsd, and macos via homebrew/macports
+    if host_os == "linux":
+        if host_arch == "x86":
+            dirs = ["/usr/lib/i386-linux-gnu", "/usr/lib32", "/lib/i386-linux-gnu", "/lib32",
+                    "/usr/lib", "/usr/local/lib", "/lib", "/run/current-system/sw/lib"]
+        elif host_arch == "arm32":
+            dirs = ["/usr/lib/arm-linux-gnueabihf", "/usr/lib/arm-linux-gnueabi",
+                    "/usr/lib", "/usr/local/lib", "/lib", "/run/current-system/sw/lib"]
+        elif host_arch == "arm64":
+            dirs = ["/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib",
+                    "/usr/local/lib", "/lib/aarch64-linux-gnu", "/lib64", "/lib", "/run/current-system/sw/lib"]
+        elif host_arch == "riscv64":
+            dirs = ["/usr/lib/riscv64-linux-gnu", "/usr/lib64", "/usr/lib",
+                    "/usr/local/lib", "/lib/riscv64-linux-gnu", "/lib64", "/lib", "/run/current-system/sw/lib"]
+        else:
+            dirs = ["/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib",
+                    "/usr/local/lib", "/lib/x86_64-linux-gnu", "/lib64", "/lib", "/run/current-system/sw/lib"]
         for d in dirs:
             for n in names:
                 candidates.append(os.path.join(d, n))
@@ -3931,8 +4530,28 @@ def _find_shared_library(names):
             for line in out.splitlines():
                 for n in names:
                     if n in line and "=>" in line:
-                        candidates.append(line.split("=>", 1)[1].strip())
-    elif system == "Darwin":
+                        path = line.split("=>", 1)[1].strip()
+                        if _is_32bit_arch() and ("x86_64" in line or "64-bit" in line or "/lib64/" in path):
+                            continue
+                        if not _is_32bit_arch() and ("/i386-" in path or "/lib32/" in path):
+                            continue
+                        candidates.append(path)
+    elif host_os == "freebsd":
+        dirs = ["/usr/local/lib", "/usr/lib", "/lib"]
+        for d in dirs:
+            for n in names:
+                candidates.append(os.path.join(d, n))
+        with contextlib.suppress(Exception):
+            out = subprocess.run(["/sbin/ldconfig", "-r"], capture_output=True, text=True, timeout=5).stdout
+            for line in out.splitlines():
+                if "=>" not in line:
+                    continue
+                path = line.split("=>", 1)[1].strip()
+                base = os.path.basename(path)
+                for n in names:
+                    if base == n or base.startswith(n + "."):
+                        candidates.append(path)
+    elif host_os == "darwin":
         for d in ["/opt/homebrew/lib", "/usr/local/lib", "/opt/local/lib"]:
             for n in names:
                 candidates.append(os.path.join(d, n))
@@ -3943,18 +4562,18 @@ def _find_shared_library(names):
 
 
 def detect_system_glfw():
-    if platform.system() == "Linux":
+    if _is_unix_desktop():
         return _find_shared_library(["libglfw.so.3", "libglfw.so"])
     # tf is darwin doing with their library names
-    if platform.system() == "Darwin":
+    if _host_os() == "darwin":
         return _find_shared_library(["libglfw.3.dylib", "libglfw.dylib"])
     return ""
 
 
 def detect_system_openal():
-    if platform.system() == "Linux":
+    if _is_unix_desktop():
         return _find_shared_library(["libopenal.so.1", "libopenal.so"])
-    if platform.system() == "Darwin":
+    if _host_os() == "darwin":
         return _find_shared_library(["libopenal.1.dylib", "libopenal.dylib"])
     return ""
 
@@ -3989,17 +4608,21 @@ def resolve_lwjgl_override(instance, minecraft_directory, version_id, log_fn=Non
     if mode == LWJGL_MODE_AUTO:
         target = mgr.choose_auto(stock, major)
         if not target:
+            if _lwjgl_os_name() == "linux" and _lwjgl_arch_suffix() == "x86" and major == 3:
+                log("[LWJGL] 32-bit Linux x86 has no upstream LWJGL 3 native jars; enable system GLFW/OpenAL or set a custom 32-bit LWJGL folder if launch fails")
             return None
     else:
         target = mode
         if major == 2:
             log("[LWJGL] Stock LWJGL 2 version detected, override not applied")
             return None
-    if stock == target:
+    if stock == target and not _needs_arch_lwjgl_override():
         return None
-    log(f"[LWJGL] Overriding LWJGL {stock or '?'} -> {target}")
+    log(f"[LWJGL] Overriding LWJGL {stock or '?'} -> {target} ({_platform_summary()})")
     info = mgr.ensure_version(target, log_fn=log, progress_fn=progress_fn)
-    natives_dir = Path(minecraft_directory) / "versions" / version_id / f"natives-lwjgl-{target}"
+    if not info["natives_jars"] and _needs_arch_lwjgl_override():
+        log(f"[LWJGL] Warning: no native jars found for LWJGL {target} on {_platform_summary()}")
+    natives_dir = Path(minecraft_directory) / "versions" / version_id / f"natives-lwjgl-{target}-{_lwjgl_os_name()}{('-' + _lwjgl_arch_suffix()) if _lwjgl_arch_suffix() else ''}"
     LwjglManager.extract_natives(info["natives_jars"], natives_dir)
     return {"jars": info["jars"] + info["natives_jars"], "natives_dir": str(natives_dir), "version": target}
 
@@ -4061,7 +4684,12 @@ def _is_wayland_session():
 
 # hell for nvidia
 def _nvidia_present():
-    return os.path.exists("/proc/driver/nvidia/version")
+    if os.path.exists("/proc/driver/nvidia/version") or os.path.exists("/dev/nvidiactl"):
+        return True
+    if _host_os() == "freebsd" and shutil.which("kldstat"):
+        with contextlib.suppress(Exception):
+            return subprocess.run(["kldstat", "-q", "-m", "nvidia"], capture_output=True, timeout=3).returncode == 0
+    return False
 
 
 def build_launch_env(instance, launcher=None):
@@ -4084,7 +4712,7 @@ def build_launch_env(instance, launcher=None):
         if env.get("ORANG_PROXY_SET") == "1":
             env.pop(key, None)
     env.pop("ORANG_PROXY_SET", None)
-    if platform.system() == "Linux":
+    if _is_unix_desktop():
         is_horizon = bool(instance is not None and getattr(instance, "is_horizon", None) and instance.is_horizon())
         if not is_horizon:
             backend = _instance_or_global(instance, "display_backend", "x11")
@@ -4164,11 +4792,39 @@ def apply_wrapper_command(command, wrapper_text):
         return command
 
 
-def memory_jvm_args(instance, ram):
-    args = [f"-Xmx{ram}"]
+def _parse_ram_mb(ram_str: str) -> Optional[int]:
+    s = str(ram_str or "").strip().upper()
+    if not s:
+        return None
+    m = re.match(r"^(\d+(?:\.\d+)?)\s*([KMGT]?)B?$", s)
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = m.group(2)
+    if unit == "T":
+        return int(val * 1024 * 1024)
+    if unit == "G":
+        return int(val * 1024)
+    if unit == "K":
+        return max(1, int(val / 1024))
+    return int(val)
+
+
+def memory_jvm_args(instance, ram, java_exe=None, log_fn=None):
+    ram_mb = _parse_ram_mb(ram)
     min_mb = instance.opt("min_ram_mb") if instance is not None else None
+    is_32 = _is_java_32bit(java_exe) if java_exe else _is_32bit_arch()
+    if is_32 and ram_mb is not None and ram_mb > 1536:
+        if log_fn:
+            log_fn(f"[Memory] 32-bit JVM detected: capping -Xmx from {ram} to 1536M")
+        ram = "1536M"
+        ram_mb = 1536
+    args = [f"-Xmx{ram}"]
     if min_mb:
-        args.append(f"-Xms{int(min_mb)}M")
+        min_val = int(min_mb)
+        if ram_mb is not None and min_val > ram_mb:
+            min_val = ram_mb
+        args.append(f"-Xms{min_val}M")
     else:
         args.append(f"-Xms{ram}")
     permgen = instance.opt("permgen_mb") if instance is not None else None
@@ -4259,7 +4915,7 @@ def legacy_jvm_args(instance, mc_version, java_major):
         args.append("-Djava.util.Arrays.useLegacyMergeSort=true")
         args.append("-Dfml.ignoreInvalidMinecraftCertificates=true")
         args.append("-Dfml.ignorePatchDiscrepancies=true")
-    if platform.system() == "Linux" and ver and ver < (1, 13) and not shutil.which("xrandr"):
+    if _is_unix_desktop() and ver and ver < (1, 13) and not shutil.which("xrandr"):
         args.append("-DLWJGL_DISABLE_XRANDR=true")
     if platform.system() == "Darwin" and ver and ver < (1, 13):
         args.append("-XstartOnFirstThread")
@@ -4267,7 +4923,7 @@ def legacy_jvm_args(instance, mc_version, java_major):
 
 
 _BLOCKLIST_SERVICE = "META-INF/services/com.mojang.blocklist.BlockListSupplier"
-_BLOCKLIST_JAR_CACHE = {}
+_BLOCKLIST_JAR_CACHE: Dict[Any, Any] = {}
 
 
 def _jar_provides_blocklist(path):
@@ -4420,14 +5076,35 @@ def test_launcher_proxy(proxy):
     return True, _qt_t("QT_PROXY_TEST_OK", "Proxy works ({ms} ms to reach Modrinth).").format(ms=int((time.time() - started) * 1000))
 
 
+def _host_subprocess_env() -> Dict[str, str]:
+    env = os.environ.copy()
+    if env.get("LD_LIBRARY_PATH_ORIG") is not None:
+        env["LD_LIBRARY_PATH"] = env.pop("LD_LIBRARY_PATH_ORIG")
+    elif getattr(sys, "frozen", False) or "__compiled__" in globals() or env.get("APPIMAGE"):
+        env.pop("LD_LIBRARY_PATH", None)
+    bundle_dir = str(Path(__file__).resolve().parent)
+    for var in ("QT_PLUGIN_PATH", "QML2_IMPORT_PATH"):
+        val = env.get(var, "")
+        if val and (bundle_dir in val or "/usr/lib/oranglauncher" in val or "/opt/oranglauncher" in val):
+            env.pop(var, None)
+    return env
+
+
 def open_with_browser(url):
+    host_env = _host_subprocess_env()
     custom = (_adv_get("custom_browser", "") or "").strip()
     if custom:
         try:
-            subprocess.Popen(shlex.split(custom) + [url])
+            subprocess.Popen(shlex.split(custom) + [url], env=host_env)
             return True
         except Exception as e:
             print(f"[Browser] custom browser failed: {e}")
+    if _is_unix_desktop() and shutil.which("xdg-open"):
+        try:
+            subprocess.Popen(["xdg-open", url], env=host_env)
+            return True
+        except Exception as e:
+            print(f"[Browser] xdg-open failed: {e}")
     try:
         return webbrowser.open(url)
     except Exception:
@@ -4438,7 +5115,7 @@ def open_with_editor(path):
     custom = (_adv_get("custom_editor", "") or "").strip()
     if custom:
         try:
-            subprocess.Popen(shlex.split(custom) + [str(path)])
+            subprocess.Popen(shlex.split(custom) + [str(path)], env=_host_subprocess_env())
             return True
         except Exception as e:
             print(f"[Editor] custom editor failed: {e}")
@@ -4447,12 +5124,13 @@ def open_with_editor(path):
 
 def open_path_native(path):
     try:
-        if platform.system() == "Windows":
+        host_env = _host_subprocess_env()
+        if sys.platform == "win32":
             os.startfile(str(path))
         elif platform.system() == "Darwin":
-            subprocess.Popen(["open", str(path)])
+            subprocess.Popen(["open", str(path)], env=host_env)
         else:
-            subprocess.Popen(["xdg-open", str(path)])
+            subprocess.Popen(["xdg-open", str(path)], env=host_env)
         return True
     except Exception as e:
         print(f"[Open] failed for {path}: {e}")
@@ -4460,7 +5138,7 @@ def open_path_native(path):
 
 
 def _native_picker_tool():
-    if platform.system() != "Linux":
+    if not _is_unix_desktop():
         return None
     if not _adv_get("native_file_picker", True):
         return None
@@ -4829,7 +5507,6 @@ def export_instance_pack(instance, out_path, fmt, selected_relpaths, log_fn=None
     log(f"[Export] {len(remote_files)} files referenced remotely, rest packed as overrides")
     return str(out_path)
 
-
 # mmh all the COLORS of the themes!!
 class ThemeManager:
     def __init__(self):
@@ -5094,22 +5771,12 @@ class ResourceShaderManager:
         rp_dir = self.ensure_resourcepacks_directory()
         if not rp_dir:
             return False
-        try:
-            subprocess.run(["xdg-open", str(rp_dir)])
-            return True
-        except Exception as e:
-            print(f"Error opening resourcepacks folder: {e}")
-            return False
+        return open_path_native(rp_dir)
     def open_shaderpacks_folder(self):
         sp_dir = self.ensure_shaderpacks_directory()
         if not sp_dir:
             return False
-        try:
-            subprocess.run(["xdg-open", str(sp_dir)])
-            return True
-        except Exception as e:
-            print(f"Error opening shaderpacks folder: {e}")
-            return False
+        return open_path_native(sp_dir)
     def get_pack_info(self, pack_name, pack_type='resource'):
         if pack_type == 'resource':
             pack_dir = self.get_resourcepacks_directory()
@@ -5153,9 +5820,7 @@ def get_resource_shader_manager(instance_manager=None):
         _resource_shader_manager = ResourceShaderManager(instance_manager)
     return _resource_shader_manager
 
-
 MODRINTH_API_URL = "https://api.modrinth.com/v2"
-# horizon support in 9.0
 HORIZON_REPO = "horizon-rust/horizon"
 HORIZON_RELEASES_API = f"https://api.github.com/repos/{HORIZON_REPO}/releases?per_page=100"
 HORIZON_REGISTRY_URL = "https://horizon-rust.github.io/horizon-mods/index.json"
@@ -5403,16 +6068,30 @@ class HorizonManager:
 
     @staticmethod
     def platform_asset_names() -> Tuple[str, Optional[str]]:
-        sys_name = platform.system()
-        arch = platform.machine().lower()
-        if sys_name == "Windows":
-            if arch in ("arm64", "aarch64"):
+        host_os = _host_os()
+        arch = _host_arch()
+        if host_os == "windows":
+            if arch == "arm64":
                 return ("horizon-windows-arm64.zip", "horizon-windows-x64.zip")
+            if arch == "x86":
+                return ("horizon-windows-x86.zip", "horizon-windows-x64.zip")
             return ("horizon-windows-x64.zip", None)
-        if sys_name == "Darwin":
-            if arch in ("arm64", "aarch64"):
+        if host_os == "darwin":
+            if arch == "arm64":
                 return ("horizon-macos-arm64.zip", "horizon-macos-x64.zip")
             return ("horizon-macos-x64.zip", None)
+        if host_os == "freebsd":
+            if arch == "arm64":
+                return ("horizon-freebsd-aarch64.tar.gz", "horizon-freebsd-arm64.tar.gz")
+            return ("horizon-freebsd-x86_64.tar.gz", "horizon-freebsd-amd64.tar.gz")
+        if arch == "arm64":
+            return ("horizon-linux-aarch64.tar.gz", "horizon-linux-arm64.tar.gz")
+        if arch == "riscv64":
+            return ("horizon-linux-riscv64.tar.gz", "horizon-linux-musl-riscv64.tar.gz")
+        if arch == "x86":
+            return ("horizon-linux-i686.tar.gz", "horizon-linux-x86.tar.gz")
+        if arch == "arm32":
+            return ("horizon-linux-armv7.tar.gz", "horizon-linux-arm32.tar.gz")
         return ("horizon-linux-x86_64.tar.gz", "horizon-linux-musl-x86_64.tar.gz")
 
     @staticmethod
@@ -5479,7 +6158,7 @@ class HorizonManager:
         if key in self._launch_api_cache:
             return dict(self._launch_api_cache[key])
         with contextlib.suppress(Exception):
-            res = subprocess.run([str(exe_path), "--launch-api"], capture_output=True, text=True, timeout=15)
+            res = subprocess.run([str(exe_path), "--launch-api"], capture_output=True, text=True, timeout=60)
             if res.returncode == 0 and res.stdout.strip().startswith("{"):
                 data = json.loads(res.stdout.strip())
                 if isinstance(data, dict) and data.get("launch_api"):
@@ -5527,6 +6206,7 @@ class HorizonManager:
             "asset_name": chosen["name"],
             "asset_url": chosen["browser_download_url"],
             "asset_size": int(chosen.get("size") or 0),
+            "asset_id": str(chosen.get("id") or ""),
             "sums_url": sums["browser_download_url"] if sums else "",
             "sig_url": sig["browser_download_url"] if sig else "",
         }
@@ -5551,15 +6231,7 @@ class HorizonManager:
                     releases.append(parsed)
             if len(payload) < 100:
                 break
-        stables = [x for x in releases if not x["prerelease"] and not x["tag"].startswith("nightly")]
-        stables.sort(key=lambda x: x["published_at"], reverse=True)
-        nightly_main = [x for x in releases if x["tag"] == "nightly"]
-        dated_nightlies = [x for x in releases if x["tag"] != "nightly" and (x["prerelease"] or x["tag"].startswith("nightly"))]
-        dated_nightlies.sort(key=lambda x: x["published_at"], reverse=True)
-        if stables:
-            ordered = [stables[0]] + nightly_main + stables[1:] + dated_nightlies
-        else:
-            ordered = nightly_main + dated_nightlies
+        ordered = sorted(releases, key=lambda x: (x["published_at"], x["tag"] == "nightly"), reverse=True)
         self._releases_cache = ordered
         self._releases_ts = time.time()
         return list(ordered)
@@ -5568,16 +6240,9 @@ class HorizonManager:
     def default_build_tag(self, force: bool = False) -> str:
         with contextlib.suppress(Exception):
             rels = self.fetch_releases(force=force)
-            for rel in rels:
-                if not rel["prerelease"] and not rel["tag"].startswith("nightly"):
-                    return rel["tag"]
             if rels:
                 return rels[0]["tag"]
-        installed = self.list_installed_builds()
-        for b in installed:
-            if not b.startswith("nightly"):
-                return b
-        return installed[0] if installed else "nightly"
+        return "nightly"
 
     # tagss that may be or not available
     def available_build_tags(self, force: bool = False) -> List[str]:
@@ -5593,29 +6258,73 @@ class HorizonManager:
             tags = ["nightly"]
         return tags
 
+    def _direct_release(self, tag: str) -> Optional[Dict[str, Any]]:
+        base = f"https://github.com/{HORIZON_REPO}/releases/download/{urllib.parse.quote(tag, safe='')}"
+        for asset in self.platform_asset_names():
+            if not asset:
+                continue
+            r = _http_session.head(f"{base}/{asset}", allow_redirects=True, timeout=20)
+            if r.status_code == 200:
+                return {"tag": tag, "asset_name": asset, "asset_url": f"{base}/{asset}", "asset_size": int(r.headers.get("content-length") or 0),
+                        "asset_id": "", "sums_url": f"{base}/SHA256SUMS", "sig_url": f"{base}/SHA256SUMS.sig"}
+        return None
+
+    def build_outdated(self, tag: str) -> bool:
+        try:
+            rel = next((x for x in self.fetch_releases() if x["tag"] == tag), None)
+        except Exception:
+            return False
+        if rel is None or not rel["asset_id"]:
+            return False
+        marker = self.build_dir(tag) / ".orang-asset"
+        return not marker.is_file() or marker.read_text(encoding="utf-8").strip() != rel["asset_id"]
+
+    def ensure_build(self, tag: str, log_fn=None, progress_fn=None) -> str:
+        exe = self.client_executable(tag)
+        if exe is not None and not self.build_outdated(tag):
+            if self.probe_launch_api(exe).get("has_launch_api"):
+                return tag
+            newest = self.default_build_tag()
+            if newest == tag:
+                return tag
+            if log_fn:
+                log_fn(f"[Horizon] Build '{tag}' is from an older Horizon, switching to '{newest}'")
+            tag = newest
+            if self.client_executable(tag) is not None and not self.build_outdated(tag):
+                return tag
+        try:
+            return self.install_build(tag, log_fn=log_fn, progress_fn=progress_fn).name
+        except Exception as e:
+            if self.client_executable(tag) is None:
+                raise
+            if log_fn:
+                log_fn(f"[Horizon] Update failed, using the installed build: {e}")
+            return tag
+
     # installer
     def install_build(self, tag: str, log_fn=None, progress_fn=None) -> Path:
         tag = (tag or "").strip()
-        releases = self.fetch_releases(force=True)
+        try:
+            releases = self.fetch_releases()
+        except Exception as e:
+            releases = []
+            if log_fn:
+                log_fn(f"[Horizon] Release list unavailable ({e}), downloading directly")
         if not tag or tag == "latest":
             tag = self.default_build_tag(force=False)
         rel = next((x for x in releases if x["tag"] == tag), None)
         
         if rel is None:
-            try:
-                r = _http_session.get(f"https://api.github.com/repos/{HORIZON_REPO}/releases/tags/{urllib.parse.quote(tag, safe='')}", timeout=20)
-                if r.status_code == 200:
-                    primary, fallback = self.platform_asset_names()
-                    rel = self._parse_release_item(r.json(), primary, fallback)
-            except Exception:
-                rel = None
-
-        if rel is None and tag == "nightly" and releases:
-            rel = releases[0]
-
+            rel = self._direct_release(tag)
         if rel is None:
-            raise RuntimeError(f"Horizon build '{tag}' not found in releases")
-        
+            fallback = releases[0] if releases else self._direct_release("nightly")
+            if fallback is None:
+                raise RuntimeError(f"Horizon build '{tag}' not found in releases")
+            if log_fn:
+                log_fn(f"[Horizon] Build '{tag}' no longer exists, using '{fallback['tag']}'")
+            rel = fallback
+            tag = rel["tag"]
+
         self.builds_dir.mkdir(parents=True, exist_ok=True)
         dest_dir = self.build_dir(tag)
 
@@ -5641,7 +6350,7 @@ class HorizonManager:
                 if len(parts) >= 2 and parts[-1].lstrip("*") == rel["asset_name"]:
                     expected_sha = parts[0].lower()
                     break
-        tmpdir = Path(tempfile.mkdtemp(prefix="horizon_build_"))
+        tmpdir = Path(tempfile.mkdtemp(prefix=".download_", dir=self.root_dir))
         try:
             archive_path = tmpdir / rel["asset_name"]
             total = rel.get("asset_size") or 0
@@ -5684,6 +6393,7 @@ class HorizonManager:
                 raise RuntimeError(f"Unsupported archive format: {rel['asset_name']}")
             entries = [p for p in stage.iterdir() if p.name != "__MACOSX"]
             src_root = entries[0] if len(entries) == 1 and entries[0].is_dir() else stage
+            (src_root / ".orang-asset").write_text(rel["asset_id"], encoding="utf-8")
             backup_dir = None
             if dest_dir.exists():
                 backup_dir = dest_dir.with_name(dest_dir.name + ".old")
@@ -5732,7 +6442,7 @@ class HorizonManager:
                 [str(prepare_exe), "--check", "--output", str(output_dir)],
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=120,
             )
             return res.returncode == 0, (res.stdout + "\n" + res.stderr).strip()
         except Exception as e:
@@ -5740,7 +6450,7 @@ class HorizonManager:
 
     # locator
     def find_local_minecraft_dir(self, mc_version: str, accepted_manifest_sha1s=None) -> Optional[Path]:
-        candidates = [self.mojang_dir, Path.home() / ".minecraft"]
+        candidates = [Path.home() / ".minecraft"]
 
         with contextlib.suppress(Exception):
             for inst in get_instance_manager().instances.values():
@@ -5777,115 +6487,52 @@ class HorizonManager:
         os.replace(tmp, dest)
         return dest
 
-    def _ensure_symlink_or_copy(self, src: Path, dst: Path):
-        if dst.is_symlink():
-            with contextlib.suppress(Exception):
-                if dst.resolve() == src.resolve():
-                    return
-            dst.unlink()
-        elif dst.exists():
-            return
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            dst.symlink_to(src, target_is_directory=src.is_dir())
-        except Exception:
-            if src.is_dir():
-                shutil.copytree(str(src), str(dst))
-            else:
-                shutil.copy2(str(src), str(dst))
+    def _seed_tree(self, src: Path, dst: Path):
+        for path in src.rglob("*"):
+            target = dst / path.relative_to(src)
+            if not path.is_file() or target.exists():
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(path, target)
+            except OSError:
+                shutil.copy2(path, target)
 
     # the mojang check
-    def ensure_mojang_files(self, mc_version: str, research_lock: Optional[Dict[str, Any]] = None, build_root: Optional[Path] = None, log_fn=None, progress_fn=None) -> Tuple[Path, Path]:
+    def ensure_mojang_files(self, mc_version: str, research_lock: Optional[Dict[str, Any]] = None, log_fn=None, progress_fn=None) -> Tuple[Path, Path]:
+        for path in (self.root_dir, self.mojang_dir):
+            if path.is_symlink() and not path.exists():
+                path.unlink()
         self.mojang_dir.mkdir(parents=True, exist_ok=True)
         mc_lock = (research_lock or {}).get("minecraft") if isinstance((research_lock or {}).get("minecraft"), dict) else {}
         pinned_manifest_sha1 = str(mc_lock.get("manifest_sha1") or "").lower()
         accepted_manifest_sha1s = {str(s).lower() for s in (mc_lock.get("accepted_manifest_sha1") or []) if s}
         if pinned_manifest_sha1:
             accepted_manifest_sha1s.add(pinned_manifest_sha1)
-        accepted_asset_index_sha1s = {str(s).lower() for s in (mc_lock.get("accepted_asset_index_sha1") or []) if s}
-        mc_dir = self.find_local_minecraft_dir(mc_version, accepted_manifest_sha1s=accepted_manifest_sha1s or None)
-        if mc_dir is None:
-            mc_dir = self.mojang_dir
-            if log_fn:
-                log_fn(f"[Horizon] Downloading Minecraft {mc_version} files for resource preparation...")
-            install_max = [1]
-            def set_max(m):
-                install_max[0] = max(int(m or 1), 1)
-            def set_prog(c):
-                if progress_fn:
-                    pct = min(int((int(c) / install_max[0]) * 40), 40)
-                    progress_fn(pct, f"Downloading Minecraft {mc_version}... {pct}%")
-            minecraft_launcher_lib.install.install_minecraft_version(
-                mc_version,
-                str(mc_dir),
-                callback={
-                    "setStatus": lambda s: log_fn and log_fn(f"[Horizon/Mojang] {s}"),
-                    "setProgress": set_prog,
-                    "setMax": set_max,
-                },
-            )
+        mc_dir = self.mojang_dir
         version_json_path = mc_dir / "versions" / mc_version / f"{mc_version}.json"
-        if not version_json_path.is_file():
-            raise RuntimeError(f"Missing version JSON for Minecraft {mc_version}: {version_json_path}")
-        
-        def _use_mojang_overlay():
-            nonlocal mc_dir
-            if mc_dir != self.mojang_dir:
-                self._ensure_symlink_or_copy(mc_dir / "libraries", self.mojang_dir / "libraries")
-                self._ensure_symlink_or_copy(mc_dir / "versions" / mc_version / f"{mc_version}.jar", self.mojang_dir / "versions" / mc_version / f"{mc_version}.jar")
-                (self.mojang_dir / "assets").mkdir(parents=True, exist_ok=True)
-                if (mc_dir / "assets" / "objects").is_dir():
-                    self._ensure_symlink_or_copy(mc_dir / "assets" / "objects", self.mojang_dir / "assets" / "objects")
-                src_json = mc_dir / "versions" / mc_version / f"{mc_version}.json"
-                dst_json = self.mojang_dir / "versions" / mc_version / f"{mc_version}.json"
-                if src_json.is_file() and not dst_json.exists():
-                    dst_json.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(src_json, dst_json)
-                mc_dir = self.mojang_dir
-        if pinned_manifest_sha1:
-            current_sha1 = _sha1_file(version_json_path).lower()
-            if current_sha1 not in accepted_manifest_sha1s:
-                pinned_url = f"https://piston-meta.mojang.com/v1/packages/{pinned_manifest_sha1}/{mc_version}.json"
-                if log_fn:
-                    log_fn(f"[Horizon] Fetching pinned Minecraft {mc_version} version manifest ({pinned_manifest_sha1[:10]})...")
-                _use_mojang_overlay()
-                version_json_path = mc_dir / "versions" / mc_version / f"{mc_version}.json"
-                self._download_sha1_verified(pinned_url, version_json_path, pinned_manifest_sha1)
-                if build_root is not None:
-                    local_manifest = Path(build_root) / ".local" / "minecraft" / mc_version / "manifest.json"
-                    local_manifest.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(version_json_path, local_manifest)
-        vdata = json.loads(version_json_path.read_text(encoding="utf-8"))
-        client_info = (vdata.get("downloads") or {}).get("client") or {}
-        client_url = str(client_info.get("url") or "")
-        client_sha1 = (str(mc_lock.get("client_sha1") or "") or str(client_info.get("sha1") or "")).lower()
-        client_jar_path = mc_dir / "versions" / mc_version / f"{mc_version}.jar"
-        if client_url and client_sha1 and (not client_jar_path.is_file() or _sha1_file(client_jar_path).lower() != client_sha1):
-            _use_mojang_overlay()
-            client_jar_path = mc_dir / "versions" / mc_version / f"{mc_version}.jar"
-            if client_jar_path.is_symlink():
-                client_jar_path.unlink()
+        for path in (mc_dir / "libraries", mc_dir / "assets", mc_dir / "assets" / "objects", mc_dir / "versions", version_json_path.parent, version_json_path, version_json_path.with_suffix(".jar")):
+            if path.is_symlink():
+                path.unlink()
+        local = self.find_local_minecraft_dir(mc_version, accepted_manifest_sha1s=accepted_manifest_sha1s or None)
+        if local is not None:
+            for rel in ("libraries", os.path.join("assets", "objects")):
+                self._seed_tree(local / rel, mc_dir / rel)
+        if pinned_manifest_sha1 and not (version_json_path.is_file() and _sha1_file(version_json_path).lower() in accepted_manifest_sha1s):
             if log_fn:
-                log_fn(f"[Horizon] Downloading pinned Minecraft {mc_version} client jar...")
-            self._download_sha1_verified(client_url, client_jar_path, client_sha1)
-        asset_idx = vdata.get("assetIndex") or {}
-        asset_id = str(asset_idx.get("id") or "")
-        asset_url = str(asset_idx.get("url") or "")
-        asset_sha1 = str(asset_idx.get("sha1") or "").lower()
-        if asset_id and asset_url:
-            idx_path = mc_dir / "assets" / "indexes" / f"{asset_id}.json"
-            valid_idx_shas = set(accepted_asset_index_sha1s)
-            if asset_sha1:
-                valid_idx_shas.add(asset_sha1)
-            need_idx = not idx_path.is_file()
-            if not need_idx and valid_idx_shas:
-                need_idx = _sha1_file(idx_path).lower() not in valid_idx_shas
-            if need_idx:
-                _use_mojang_overlay()
-                idx_path = mc_dir / "assets" / "indexes" / f"{asset_id}.json"
-                if log_fn:
-                    log_fn(f"[Horizon] Fetching pinned Minecraft {mc_version} asset index ({asset_id})...")
-                self._download_sha1_verified(asset_url, idx_path, asset_sha1)
+                log_fn(f"[Horizon] Fetching pinned Minecraft {mc_version} version manifest ({pinned_manifest_sha1[:10]})...")
+            self._download_sha1_verified(f"https://piston-meta.mojang.com/v1/packages/{pinned_manifest_sha1}/{mc_version}.json", version_json_path, pinned_manifest_sha1)
+        if log_fn:
+            log_fn(f"[Horizon] Verifying Minecraft {mc_version} files...")
+        install_max = [1]
+        def set_max(m):
+            install_max[0] = max(int(m or 1), 1)
+        def set_prog(c):
+            if progress_fn:
+                pct = min(int((int(c) / install_max[0]) * 40), 40)
+                progress_fn(pct, _qt_t("QT_INSTALLING_PCT", "Installing {name}... {percent}%").format(name=f"Minecraft {mc_version}", percent=min(int(int(c) / install_max[0] * 100), 100)))
+        minecraft_launcher_lib.install.install_minecraft_version(mc_version, str(mc_dir), callback={"setProgress": set_prog, "setMax": set_max})
+        vdata = json.loads(version_json_path.read_text(encoding="utf-8"))
         srv_info = (vdata.get("downloads") or {}).get("server") or {}
         srv_url = srv_info.get("url")
         srv_sha1 = (str(mc_lock.get("server_sha1") or "") or str(srv_info.get("sha1") or "")).lower()
@@ -5910,6 +6557,21 @@ class HorizonManager:
         return self.prepared_dir / f"{safe_mc}-{safe_tag}"
     # check
     def ensure_prepared(self, tag: str, custom_prepare: str = "", log_fn=None, progress_fn=None, force: bool = False) -> Tuple[Path, Dict[str, Any]]:
+        try:
+            return self._ensure_prepared(tag, custom_prepare, log_fn, progress_fn, force)
+        except Exception as e:
+            prep_exe = self.prepare_executable(tag, custom_prepare)
+            if prep_exe is None or isinstance(e, requests.RequestException):
+                raise
+            if log_fn:
+                log_fn(f"[Horizon] Preparing failed ({e}), cleaning up and trying once more...")
+            out_dir = self.prepared_output_dir(str(self.probe_launch_api(prep_exe).get("minecraft") or HORIZON_DEFAULT_MC), tag)
+            shutil.rmtree(out_dir, ignore_errors=True)
+            if self.builds_dir in prep_exe.parents:
+                shutil.rmtree(prep_exe.parent / ".local", ignore_errors=True)
+            return self._ensure_prepared(tag, custom_prepare, log_fn, progress_fn, True)
+
+    def _ensure_prepared(self, tag: str, custom_prepare: str = "", log_fn=None, progress_fn=None, force: bool = False) -> Tuple[Path, Dict[str, Any]]:
         prep_exe = self.prepare_executable(tag, custom_prepare)
         if prep_exe is None:
             raise RuntimeError(f"horizon-prepare not found for build '{tag}'")
@@ -5930,7 +6592,6 @@ class HorizonManager:
             mc_dir, server_jar = self.ensure_mojang_files(
                 mc_version,
                 research_lock=research_lock,
-                build_root=prep_exe.parent,
                 log_fn=log_fn,
                 progress_fn=progress_fn,
             )
@@ -6186,7 +6847,7 @@ class HorizonManager:
                 return True, f"Installed {installed_mods} Horizon mod(s).", inst.name
             except Exception:
                 with contextlib.suppress(Exception):
-                    launcher.instance_manager.delete_instance(inst.instance_id)
+                    launcher.instance_manager.remove_instance(inst.instance_id)
                 raise
 
 
@@ -6231,8 +6892,29 @@ def _read_varint(sock) -> int:
     return result
 
 
-def _slp_ping(host: str, port: int = 25565, timeout: int = 3):
-    
+def _resolve_srv(host: str, timeout: int = 3):
+    if not QT_AVAILABLE or QtCore.QCoreApplication.instance() is None or re.fullmatch(r"[\d.]+", host):
+        return None
+    loop = QtCore.QEventLoop()
+    lookup = QtNetwork.QDnsLookup(QtNetwork.QDnsLookup.Type.SRV, f"_minecraft._tcp.{host}")
+    lookup.finished.connect(loop.quit)
+    QTimer.singleShot(timeout * 1000, loop.quit)
+    lookup.lookup()
+    loop.exec()
+    if not lookup.isFinished():
+        lookup.abort()
+        return None
+    records = lookup.serviceRecords()
+    if not records or not records[0].target().strip("."):
+        return None
+    return records[0].target().rstrip("."), records[0].port()
+
+
+def _slp_ping(host: str, port: Optional[int] = None, timeout: int = 3):
+    handshake_host = host
+    target_host = host
+    if port is None:
+        target_host, port = _resolve_srv(host, timeout) or (host, 25565)
 
     def read_varint_from_file(f):
         result = 0
@@ -6252,11 +6934,11 @@ def _slp_ping(host: str, port: int = 25565, timeout: int = 3):
 
     try:
         t0 = time.monotonic()
-        sock = socket.create_connection((host, port), timeout=timeout)
+        sock = socket.create_connection((target_host, port), timeout=timeout)
         sock.settimeout(timeout)
         f = sock.makefile('rb')
 
-        host_bytes = host.encode('utf-8')
+        host_bytes = handshake_host.encode('utf-8')
         handshake_data = (
             b'\x00'                          # packet id = 0
             + _write_varint(0x2F)            # protocol version 47, any works for status
@@ -6610,9 +7292,24 @@ REDIRECT_URI = "https://login.live.com/oauth20_desktop.srf"
 SCOPE = "service::user.auth.xboxlive.com::MBI_SSL"
 _TOKEN_ENCRYPTION_VERSION = "v2"
 def _get_machine_key():
-    try:
-        machine_id = Path('/etc/machine-id').read_text().strip()
-    except Exception:
+    machine_id = None
+    if _host_os() == "darwin" and shutil.which("ioreg"):
+        with contextlib.suppress(Exception):
+            out = subprocess.run(
+                ["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"],
+                capture_output=True, text=True, timeout=3,
+            ).stdout
+            m = re.search(r'"IOPlatformUUID"\s*=\s*"([^"]+)"', out)
+            if m:
+                machine_id = m.group(1).strip()
+    if not machine_id:
+        for mid_path in (Path("/etc/machine-id"), Path("/var/db/dbus/machine-id"), Path("/etc/hostid")):
+            with contextlib.suppress(Exception):
+                txt = mid_path.read_text(encoding="utf-8", errors="ignore").strip()
+                if txt:
+                    machine_id = txt
+                    break
+    if not machine_id:
         try:
             machine_id = platform.node() + os.getlogin()
         except Exception:
@@ -6871,6 +7568,39 @@ def _wizard_detect_javas():
     return found
 
 # main app
+def _apply_launcher_brand_args(command: List[str], brand: str = "OrangLauncher") -> List[str]:
+    out = list(command)
+    for i, arg in enumerate(out):
+        if arg == "--versionType":
+            if i + 1 < len(out):
+                out[i + 1] = brand
+            else:
+                out.append(brand)
+            return out
+        if arg.startswith("--versionType="):
+            out[i] = f"--versionType={brand}"
+            return out
+    out.extend(["--versionType", brand])
+    return out
+
+
+def _apply_horizon_brand_args(cmd: List[str], supported_opts: set, brand: str = "OrangLauncher") -> List[str]:
+    out = list(cmd)
+    for flag in ("--version-type", "--versionType"):
+        if flag in supported_opts:
+            out.extend([flag, brand])
+            break
+    for flag in ("--launcher-name", "--launcherName"):
+        if flag in supported_opts:
+            out.extend([flag, brand])
+            break
+    for flag in ("--launcher-version", "--launcherVersion"):
+        if flag in supported_opts:
+            out.extend([flag, CURRENT_VERSION])
+            break
+    return out
+
+
 def terminal_launch_game(instance, profile, ram="4G"):
     try:
         if getattr(instance, "is_horizon", None) and instance.is_horizon():
@@ -6888,11 +7618,19 @@ def terminal_launch_game(instance, profile, ram="4G"):
         print(f"[Java] Using: {java_exe}")
         if not ram.endswith('G') and not ram.endswith('M'):
             ram = f"{ram}G"
-        jvm_args = memory_jvm_args(instance, ram) + extra_jvm_args(instance) + native_library_jvm_args(instance)
+        java_major = 0
+        with contextlib.suppress(Exception):
+            java_major = get_required_java_version(instance.version)
+        jvm_args = (
+            memory_jvm_args(instance, ram, java_exe=java_exe, log_fn=print)
+            + extra_jvm_args(instance)
+            + native_library_jvm_args(instance)
+            + legacy_jvm_args(instance, instance.version, java_major)
+        )
         for flag in java2shell_mitigation_args(java_exe, log_fn=print):
             if flag not in jvm_args:
                 jvm_args.append(flag)
-        options = {
+        options: Any = {
             'username': username,
             'uuid': uuid,
             'token': access_token,
@@ -6919,12 +7657,17 @@ def terminal_launch_game(instance, profile, ram="4G"):
         with contextlib.suppress(Exception):
             apply_video_options(instance)
         command = minecraft_launcher_lib.command.get_minecraft_command(version, minecraft_directory, options)
+        command = _apply_launcher_brand_args(command, "OrangLauncher")
         command = strip_server_blocklist(command, instance, instance.version, log_fn=print)
         command = [arg for arg in command if arg != "--sun-misc-unsafe-memory-access=allow"]
         try:
             lwjgl_override = resolve_lwjgl_override(instance, minecraft_directory, version, log_fn=print)
             if lwjgl_override:
                 command = LwjglManager.rewrite_command(command, lwjgl_override["jars"], lwjgl_override["natives_dir"])
+            if platform.system() == "Darwin":
+                _stock, _major = LwjglManager.stock_version(minecraft_directory, version)
+                if _major == 3 and "-XstartOnFirstThread" not in command:
+                    command.insert(1, "-XstartOnFirstThread")
         except Exception as e:
             print(f"[LWJGL] override failed, using stock libraries: {e}")
         launch_env = build_launch_env(instance)
@@ -7016,110 +7759,17 @@ def terminal_main():
         traceback.print_exc()
         sys.exit(1)
 
-def _system_desktop_file():
-    for base in ("/usr/share/applications", "/usr/local/share/applications", "/var/lib/flatpak/exports/share/applications"):
-        candidate = Path(base) / "oranglauncher.desktop"
-        if candidate.exists():
-            return candidate
-    return None
-
-
-def _launcher_exec_command():
-    compiled = getattr(sys, "frozen", False) or "__compiled__" in globals()
-    wrapper = shutil.which("oranglauncher")
-    if compiled:
-        exe = Path(sys.executable).resolve()
-        if wrapper and Path(wrapper).resolve() != exe:
-            return f'"{wrapper}" %f'
-        return f'"{exe}" %f'
-    return f'"{sys.executable}" "{Path(__file__).resolve()}" %f'
-
-
-def _register_mrpack_association():
-    try:
-        home = Path.home()
-        apps_dir = home / ".local/share/applications"
-        apps_dir.mkdir(parents=True, exist_ok=True)
-        desktop_file = apps_dir / "oranglauncher.desktop"
-        system_desktop = _system_desktop_file()
-        if system_desktop is not None:
-            if desktop_file.exists():
-                with contextlib.suppress(Exception):
-                    desktop_file.unlink()
-                    subprocess.run(["update-desktop-database", str(apps_dir)], check=False, capture_output=True)
-        else:
-            icon_path = find_resource("oranglauncher/images/orange.png")
-            desktop = (
-                "[Desktop Entry]\n"
-                "Type=Application\n"
-                "Name=OrangLauncher\n"
-                "Comment=Modular Minecraft launcher\n"
-                f"Exec={_launcher_exec_command()}\n"
-                f"Icon={icon_path or 'oranglauncher'}\n"
-                "Terminal=false\n"
-                "Categories=Game;\n"
-                "StartupWMClass=oranglauncher\n"
-                "MimeType=application/x-modrinth-modpack+zip;application/x-orangpack;\n"
-            )
-            if not desktop_file.exists() or desktop_file.read_text() != desktop:
-                desktop_file.write_text(desktop)
-        mime_dir = home / ".local/share/mime/packages"
-        mime_dir.mkdir(parents=True, exist_ok=True)
-        mime_xml = (
-            '<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">\n'
-            '  <mime-type type="application/x-modrinth-modpack+zip">\n'
-            '    <comment>Modrinth Modpack</comment>\n'
-            '    <glob pattern="*.mrpack"/>\n'
-            '  </mime-type>\n'
-            '</mime-info>\n'
-        )
-        mime_file = mime_dir / "oranglauncher-mrpack.xml"
-        if not mime_file.exists() or mime_file.read_text() != mime_xml:
-            mime_file.write_text(mime_xml)
-            subprocess.run(["update-mime-database", str(home / ".local/share/mime")],
-                           check=False, capture_output=True)
-            subprocess.run(["update-desktop-database", str(apps_dir)],
-                           check=False, capture_output=True)
-        subprocess.run(["xdg-mime", "default", "oranglauncher.desktop",
-                        "application/x-modrinth-modpack+zip"],
-                       check=False, capture_output=True)
-        orang_xml = (
-            '<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">\n'
-            '  <mime-type type="application/x-orangpack">\n'
-            '    <comment>OrangLauncher Modpack</comment>\n'
-            '    <glob pattern="*.orangpack"/>\n'
-            '  </mime-type>\n'
-            '</mime-info>\n'
-        )
-        orang_file = mime_dir / "oranglauncher-orangpack.xml"
-        if not orang_file.exists() or orang_file.read_text() != orang_xml:
-            orang_file.write_text(orang_xml)
-            subprocess.run(["update-mime-database", str(home / ".local/share/mime")],
-                           check=False, capture_output=True)
-            subprocess.run(["update-desktop-database", str(apps_dir)],
-                           check=False, capture_output=True)
-        subprocess.run(["xdg-mime", "default", "oranglauncher.desktop", "application/x-orangpack"],
-                       check=False, capture_output=True)
-    except Exception as e:
-        print(f"[setup] mrpack association failed: {e}")
-
 QT_ACTIVE = [False]
-_QT_MAIN_THREAD = [None]
-_QT_APP_REF = [None]
-
+_QT_MAIN_THREAD: List[Any] = [None]
+_QT_APP_REF: List[Any] = [None]
 
 def _qt_is_main_thread():
     return threading.get_ident() == _QT_MAIN_THREAD[0]
-
-
 def _trim_memory():
     with contextlib.suppress(Exception):
         gc.collect()
         if platform.system() == "Linux":
             ctypes.CDLL("libc.so.6").malloc_trim(0)
-
 
 class _QtInvoker(QObject):
     call = Signal(object)
@@ -7134,8 +7784,7 @@ class _QtInvoker(QObject):
         except Exception as e:
             print(f"[Qt] deferred call failed: {e}")
             traceback.print_exc()
-_QT_INVOKER = [None]
-
+_QT_INVOKER: List[Any] = [None]
 def _qt_later(fn, ms=0):
     if not QT_ACTIVE[0]:
         return
@@ -7152,7 +7801,6 @@ def _qt_later(fn, ms=0):
         inv.call.emit(fn)
     else:
         inv.call.emit(lambda: QTimer.singleShot(int(ms), fn))
-
 
 def _qt_blocking(fn):
     if _qt_is_main_thread():
@@ -7172,7 +7820,6 @@ def _qt_blocking(fn):
     if "error" in box:
         raise box["error"]
     return box.get("value")
-
 
 class _Var:
     def __init__(self, value=None):
@@ -7196,7 +7843,6 @@ class _Var:
     def trace_remove(self, mode, name):
         pass
 
-
 class _LabelAdapter:
     def __init__(self, label):
         self.label = label
@@ -7206,7 +7852,6 @@ class _LabelAdapter:
         if "text" in kw:
             text = str(kw["text"])
             _qt_later(lambda: self.label.setText(text))
-
     configure = config
 
     def cget(self, key):
@@ -7227,15 +7872,12 @@ class _ProgressAdapter:
             _qt_later(lambda: self.bar.setRange(0, 0))
         elif mode == "determinate":
             _qt_later(lambda: (self.bar.setRange(0, 100), self.bar.setValue(0)))
-
     configure = config
-
     def start(self, *a):
         _qt_later(lambda: self.bar.setRange(0, 0))
 
     def stop(self):
         _qt_later(lambda: (self.bar.setRange(0, 100), self.bar.setValue(0)))
-
 
 class _QtMessageBox:
     def _parent(self, kw):
@@ -7278,23 +7920,18 @@ class _QtMessageBox:
     def askyesno(self, title="", message="", **kw):
         return self._ask(title, message, QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.Yes,
                          {QtWidgets.QMessageBox.Yes: True, QtWidgets.QMessageBox.No: False}, **kw)
-
     def askquestion(self, title="", message="", **kw):
         return "yes" if self.askyesno(title, message, **kw) else "no"
-
     def askokcancel(self, title="", message="", **kw):
         return self._ask(title, message, QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Ok,
                          {QtWidgets.QMessageBox.Ok: True, QtWidgets.QMessageBox.Cancel: False}, **kw)
-
     def askretrycancel(self, title="", message="", **kw):
         return self._ask(title, message, QtWidgets.QMessageBox.Retry | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Retry,
                          {QtWidgets.QMessageBox.Retry: True, QtWidgets.QMessageBox.Cancel: False}, **kw)
-
     def askyesnocancel(self, title="", message="", **kw):
         return self._ask(title, message, QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No | QtWidgets.QMessageBox.Cancel,
                          QtWidgets.QMessageBox.Yes,
                          {QtWidgets.QMessageBox.Yes: True, QtWidgets.QMessageBox.No: False, QtWidgets.QMessageBox.Cancel: None}, **kw)
-
 
 def _qt_filter_string(filetypes):
     parts = []
@@ -7404,7 +8041,6 @@ def _mojang_logo_pixmap(width=240):
         print(f"[Accounts] mojang logo failed: {e}")
         return None
 
-
 def _qt_ask_profile_type(parent=None):
     def run():
         p = parent if isinstance(parent, QtWidgets.QWidget) else QtWidgets.QApplication.activeWindow()
@@ -7443,7 +8079,6 @@ def _qt_ask_profile_type(parent=None):
 class LoginCancelled(Exception):
     pass
 
-    # I know that this is illegal but I don't have my azure anymore because it got deleted.
 def _ms_oauth_url():
     return ("https://login.live.com/oauth20_authorize.srf"
             f"?client_id={CLIENT_ID}"
@@ -7451,13 +8086,76 @@ def _ms_oauth_url():
             "&response_type=code"
             f"&scope={SCOPE}")
 
+def _prepare_webengine():
+    if _is_unix_desktop() and "QTWEBENGINE_DISABLE_SANDBOX" not in os.environ:
+        disable_sandbox = bool(os.environ.get("APPIMAGE"))
+        if not disable_sandbox:
+            for sysctl_path, bad_val in (
+                ("/proc/sys/kernel/apparmor_restrict_unprivileged_userns", "1"),
+                ("/proc/sys/kernel/unprivileged_userns_clone", "0"),
+                ("/proc/sys/user/max_user_namespaces", "0"),
+            ):
+                with contextlib.suppress(OSError):
+                    if Path(sysctl_path).read_text(encoding="utf-8").strip() == bad_val:
+                        disable_sandbox = True
+                        break
+        if disable_sandbox:
+            os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
+    if "__compiled__" not in globals() and not getattr(sys, "frozen", False):
+        return True
+    if platform.system() == "Darwin":
+        return True
+    bases = []
+    for candidate in (Path(__file__).resolve().parent, Path(sys.executable).resolve().parent):
+        if candidate not in bases:
+            bases.append(candidate)
+    exe = "QtWebEngineProcess.exe" if platform.system() == "Windows" else "QtWebEngineProcess"
+    proc_dirs = []
+    res_dirs = []
+    loc_dirs = []
+    for base in bases:
+        qt = base / "PySide6" / "Qt"
+        proc_dirs.extend((qt / "libexec", qt / "bin", base, base / "PySide6"))
+        res_dirs.extend((qt / "resources", base, base / "PySide6" / "resources"))
+        loc_dirs.extend((qt / "translations" / "qtwebengine_locales", base / "qtwebengine_locales", qt / "resources" / "qtwebengine_locales"))
+    if _is_unix_desktop():
+        proc_dirs.extend((
+            Path("/usr/local/libexec/qt6"),
+            Path("/usr/lib/qt6/libexec"),
+            Path("/usr/libexec/qt6"),
+            Path("/usr/lib/x86_64-linux-gnu/qt6/libexec"),
+            Path("/usr/lib/aarch64-linux-gnu/qt6/libexec"),
+            Path("/usr/lib/riscv64-linux-gnu/qt6/libexec"),
+            Path("/usr/lib/i386-linux-gnu/qt6/libexec"),
+        ))
+        res_dirs.extend((
+            Path("/usr/local/share/qt6/resources"),
+            Path("/usr/share/qt6/resources"),
+        ))
+        loc_dirs.extend((
+            Path("/usr/local/share/qt6/translations/qtwebengine_locales"),
+            Path("/usr/share/qt6/translations/qtwebengine_locales"),
+        ))
+    process = next((r / exe for r in proc_dirs if os.access(r / exe, os.X_OK)), None)
+    resources = next((r for r in res_dirs if (r / "qtwebengine_resources.pak").is_file()), None)
+    locales = next((r for r in loc_dirs if r.is_dir()), None)
+    if process is not None:
+        os.environ.setdefault("QTWEBENGINEPROCESS_PATH", str(process))
+    if resources is not None:
+        os.environ.setdefault("QTWEBENGINE_RESOURCES_PATH", str(resources))
+    if locales is not None:
+        os.environ.setdefault("QTWEBENGINE_LOCALES_PATH", str(locales))
+    return "QTWEBENGINEPROCESS_PATH" in os.environ and "QTWEBENGINE_RESOURCES_PATH" in os.environ
+
 
 def _qt_webengine():
     if QtWebEngineWidgets is None or QtWebEngineCore is None:
         print("[Accounts] embedded browser unavailable: QtWebEngine not installed")
         return None, None
+    if not _prepare_webengine():
+        print("[Accounts] embedded browser unavailable: QtWebEngine files are missing from this build")
+        return None, None
     return QtWebEngineWidgets, QtWebEngineCore
-
 
 def _ms_device_code_start():
     r = requests.post("https://login.live.com/oauth20_connect.srf",
@@ -7468,11 +8166,9 @@ def _ms_device_code_start():
         raise Exception(data.get("error_description") or data.get("error") or "device code request failed")
     return data
 
-
 def _ms_log(msg):
     with contextlib.suppress(Exception):
         print(f"[Accounts] {msg}", flush=True)
-
 
 def _ms_device_code_poll(device_code):
     r = requests.post("https://login.live.com/oauth20_token.srf", data={"client_id": DEVICE_CLIENT_ID, "device_code": device_code, "grant_type": "urn:ietf:params:oauth:grant-type:device_code"}, timeout=20)
@@ -7499,7 +8195,6 @@ _XSTS_ERRORS = {
     "2148916238": ("QT_XSTS_CHILD", "This is a child account. Add it to a Microsoft family group at https://account.microsoft.com/family first."),
 }
 
-
 def _ms_xbox_authenticate(microsoft_token):
     last = None
     for ticket in (microsoft_token, f"t={microsoft_token}", f"d={microsoft_token}"):
@@ -7509,7 +8204,6 @@ def _ms_xbox_authenticate(microsoft_token):
                 return r.json()["Token"]
         last = r
     raise Exception("Failed to get Xbox Live token: " + (last.text if last is not None else "?"))
-
 
 def _ms_complete_with_tokens(tokens):
     microsoft_token = tokens["access_token"]
@@ -7815,9 +8509,8 @@ def _on_plasma():
     desk = (os.environ.get("XDG_CURRENT_DESKTOP", "") + ":" + os.environ.get("DESKTOP_SESSION", "")).lower()
     return "kde" in desk or "plasma" in desk
 
-
 def _read_kdeglobals():
-    candidates = [Path.home() / ".config" / "kdeglobals", Path("/etc/xdg/kdeglobals")]
+    candidates = [Path.home() / ".config" / "kdeglobals", Path("/etc/xdg/kdeglobals"), Path("/usr/local/etc/xdg/kdeglobals")]
     data = {}
     for path in candidates:
         if not path.exists():
@@ -7838,14 +8531,12 @@ def _read_kdeglobals():
             continue
     return data
 
-
 def _kde_rgb(value, fallback):
     with contextlib.suppress(Exception):
         parts = [int(x) for x in value.split(",")[:3]]
         if len(parts) == 3:
             return "#%02x%02x%02x" % tuple(max(0, min(255, p)) for p in parts)
     return fallback
-
 
 def _mix_hex(a, b, t):
     ca = QtGui.QColor(a)
@@ -7854,7 +8545,6 @@ def _mix_hex(a, b, t):
     g = int(ca.green() + (cb.green() - ca.green()) * t)
     bl = int(ca.blue() + (cb.blue() - ca.blue()) * t)
     return QtGui.QColor(r, g, bl).name()
-
 
 def _plasma_colors():
     kde = _read_kdeglobals()
@@ -7911,10 +8601,8 @@ def _plasma_colors():
         "system": True,
     }
 
-
 QT_THEME_SYSTEM = "System"
 QT_THEME_OLED = "Dark Prism"
-
 
 def _qt_check_icon_path(color, kind="check"):
     try:
@@ -7942,7 +8630,6 @@ def _qt_check_icon_path(color, kind="check"):
         return str(path).replace("\\", "/")
     except Exception:
         return ""
-
 
 class QtTheme:
     def __init__(self, theme_manager):
@@ -8226,10 +8913,7 @@ class QtTheme:
             app.setStyleSheet(self.stylesheet())
         except Exception as e:
             print(f"[Qt] theme apply failed: {e}")
-
-
-_QT_ICON_CACHE = {}
-
+_QT_ICON_CACHE: Dict[Any, Any] = {}
 
 def _qt_icon(name, size=20, color=None):
     key = (name, size, color)
@@ -8255,7 +8939,6 @@ def _qt_icon(name, size=20, color=None):
     _QT_ICON_CACHE[key] = icon
     return icon
 
-
 def _theme_icon_color(theme, role):
     if theme is None:
         return None
@@ -8265,7 +8948,6 @@ def _theme_icon_color(theme, role):
         return theme.c("fg_secondary", theme.c("fg_primary", "#ffffff"))
     return theme.c("fg_primary", "#ffffff")
 
-
 def _set_themed_button_icon(btn, icon, size, role, theme):
     btn.setProperty("_orang_icon", icon)
     btn.setProperty("_orang_icon_size", int(size))
@@ -8273,7 +8955,6 @@ def _set_themed_button_icon(btn, icon, size, role, theme):
     fg = _theme_icon_color(theme, role)
     btn.setIcon(_qt_icon(icon, int(size), fg))
     btn.setIconSize(QSize(int(size), int(size)))
-
 
 def _refresh_themed_icons(root, theme):
     if root is None or theme is None:
@@ -8285,7 +8966,6 @@ def _refresh_themed_icons(root, theme):
         size = btn.property("_orang_icon_size") or 16
         role = btn.property("_orang_icon_role") or "primary"
         btn.setIcon(_qt_icon(str(icon), int(size), _theme_icon_color(theme, str(role))))
-
 
 def _qt_button(text, on_click=None, kind=None, icon=None, tooltip=None, launcher=None):
     btn = QtWidgets.QPushButton(text)
@@ -8303,7 +8983,6 @@ def _qt_button(text, on_click=None, kind=None, icon=None, tooltip=None, launcher
     btn.setCursor(Qt.PointingHandCursor)
     return btn
 
-
 def _qt_label(text, kind=None, wrap=False, align=None):
     lbl = QtWidgets.QLabel(text)
     if kind:
@@ -8314,7 +8993,6 @@ def _qt_label(text, kind=None, wrap=False, align=None):
         lbl.setAlignment(align)
     lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
     return lbl
-
 
 class _ElideLabel(QtWidgets.QLabel):
     def __init__(self, text="", kind=None, parent=None):
@@ -8338,7 +9016,6 @@ class _ElideLabel(QtWidgets.QLabel):
         painter.setPen(self.palette().color(QtGui.QPalette.WindowText))
         painter.drawText(rect, int(self.alignment()) | Qt.TextSingleLine, elided)
 
-
 class _Card(QtWidgets.QFrame):
     def __init__(self, title=None, parent=None):
         super().__init__(parent)
@@ -8359,7 +9036,6 @@ class _Card(QtWidgets.QFrame):
     def add_layout(self, layout):
         self.body.addLayout(layout)
         return layout
-
 
 class _ToggleRow(QtWidgets.QWidget):
     def __init__(self, title, description, var, on_change=None, parent=None):
@@ -8561,7 +9237,6 @@ class _RustPurpleToggle(QtWidgets.QAbstractButton):
             t * 45.0,
         )
         painter.end()
-
 # row
 class _RustToggleRow(QtWidgets.QWidget):
     def __init__(self, title, description, var, on_change=None, parent=None):
@@ -8591,7 +9266,6 @@ class _RustToggleRow(QtWidgets.QWidget):
     def refresh(self):
         self.toggle.setCheckedSilent(bool(self.var.get()))
 
-
 def _qt_scroll(widget, horizontal=False):
     area = QtWidgets.QScrollArea()
     area.setWidgetResizable(True)
@@ -8601,14 +9275,12 @@ def _qt_scroll(widget, horizontal=False):
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     return area
 
-
 def _qt_page(spacing=14, margins=(28, 22, 28, 22)):
     page = QtWidgets.QWidget()
     lay = QtWidgets.QVBoxLayout(page)
     lay.setContentsMargins(*margins)
     lay.setSpacing(spacing)
     return page, lay
-
 
 def _qt_form_row(label_text, widget, hint=None):
     box = QtWidgets.QWidget()
@@ -8623,7 +9295,6 @@ def _qt_form_row(label_text, widget, hint=None):
     if hint:
         lay.addWidget(_qt_label(hint, "hint", wrap=True))
     return box
-
 
 def _qt_line_with_browse(line_edit, on_browse, text="Browse"):
     lay = QtWidgets.QHBoxLayout()
@@ -8648,7 +9319,6 @@ def _qt_t(key, default=None):
     if launcher is None:
         return default if default is not None else key
     return _tr(launcher, key, default)
-
 
 def _human_size(n):
     try:
@@ -8688,9 +9358,80 @@ class _Worker(QObject):
 
 def _qt_run_bg(fn, on_done=None, on_error=None):
     return _Worker(fn, on_done, on_error).start()
-
 # this gets updated after launcher update or minecraft update.
 NEWS_URL = "https://oranges.lt/launcher.html"
+
+
+def _news_cache_dir() -> Path:
+    return CACHE_DIR / "news"
+
+
+def _news_asset_cache_path(url: str) -> Path:
+    return _news_cache_dir() / "assets" / f"{hashlib.sha256(url.encode('utf-8')).hexdigest()}.bin"
+
+
+def _news_cached_asset(url: str, timeout: int = 8, allow_network: bool = True) -> Optional[bytes]:
+    if not url:
+        return None
+    with _image_cache_lock:
+        if url in _image_cache:
+            return _image_cache[url]
+    disk_path = _news_asset_cache_path(url)
+    with contextlib.suppress(Exception):
+        if disk_path.is_file():
+            data = disk_path.read_bytes()
+            if data:
+                with _image_cache_lock:
+                    if len(_image_cache) >= 500:
+                        for k in list(_image_cache.keys())[:100]:
+                            del _image_cache[k]
+                    _image_cache[url] = data
+                return data
+    if not allow_network:
+        return None
+    data = _cached_image_get(url, timeout=timeout)
+    if data:
+        with contextlib.suppress(Exception):
+            disk_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = disk_path.with_name(disk_path.name + ".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, disk_path)
+    return data
+
+
+def _news_load_cache() -> Optional[Tuple[str, str, Dict[str, Any]]]:
+    cdir = _news_cache_dir()
+    html_path = cdir / "launcher.html"
+    if not html_path.is_file():
+        return None
+    try:
+        raw_html = html_path.read_text(encoding="utf-8")
+        if not raw_html.strip():
+            return None
+    except Exception:
+        return None
+    css_text = ""
+    css_path = cdir / "launcher.css"
+    with contextlib.suppress(Exception):
+        if css_path.is_file():
+            css_text = css_path.read_text(encoding="utf-8")
+    meta: Dict[str, Any] = {}
+    meta_path = cdir / "meta.json"
+    with contextlib.suppress(Exception):
+        if meta_path.is_file():
+            loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                meta = loaded
+    return raw_html, css_text, meta
+
+
+def _news_save_cache(raw_html: str, css_text: str, meta: Dict[str, Any]) -> None:
+    cdir = _news_cache_dir()
+    cdir.mkdir(parents=True, exist_ok=True)
+    _atomic_write_text(cdir / "launcher.html", raw_html)
+    _atomic_write_text(cdir / "launcher.css", css_text or "")
+    _atomic_write_text(cdir / "meta.json", json.dumps(meta, indent=2, ensure_ascii=False))
+
 
 class QtNewsBrowser(QtWidgets.QTextBrowser):
     def __init__(self, launcher, parent=None):
@@ -8711,12 +9452,13 @@ class QtNewsBrowser(QtWidgets.QTextBrowser):
             return self._resources[key]
         absolute = urllib.parse.urljoin(self.base_url, key)
         with contextlib.suppress(Exception):
-            data = _cached_image_get(absolute)
-            img = QtGui.QImage()
-            img.loadFromData(data)
-            if not img.isNull():
-                self._resources[key] = img
-                return img
+            data = _news_cached_asset(absolute)
+            if data:
+                img = QtGui.QImage()
+                img.loadFromData(data)
+                if not img.isNull():
+                    self._resources[key] = img
+                    return img
         return super().loadResource(rtype, url)
 
     def paintEvent(self, event):
@@ -8731,14 +9473,16 @@ class QtNewsBrowser(QtWidgets.QTextBrowser):
         self.viewport().update()
 
 
-def _news_html_transform(html, theme, base_url):
+def _news_html_transform(html, theme, base_url, cached_css: str = "", fetch_css: bool = True):
     css_match = re.search(r'<link[^>]+href="([^"]+\.css)"', html)
-    css = ""
-    if css_match:
+    css = cached_css or ""
+    if css_match and fetch_css:
         try:
-            css = _http_session.get(urllib.parse.urljoin(base_url, css_match.group(1)), timeout=10).text
+            r_css = _http_session.get(urllib.parse.urljoin(base_url, css_match.group(1)), timeout=10)
+            if r_css.ok:
+                css = r_css.text
         except Exception:
-            css = ""
+            css = cached_css or ""
     bg_img = None
     m = re.search(r"background-image:\s*url\('([^']+)'\)", html)
     if m:
@@ -8776,7 +9520,7 @@ def _news_html_transform(html, theme, base_url):
              f"p{{margin-top:3px;margin-bottom:8px;}} li{{margin-bottom:1px;}} td.sidebar{{padding:10px;}}"
              f"hr{{color:#111111;background-color:#111111;height:2px;}}</style>")
     html = html.replace("<head>", "<head>" + style, 1) if "<head>" in html else style + html
-    return html, bg_img, body_bg, body_fg, link
+    return html, bg_img, body_bg, body_fg, link, css
 
 
 class QtNewsPage(QtWidgets.QWidget):
@@ -8793,53 +9537,121 @@ class QtNewsPage(QtWidgets.QWidget):
         self.browser = QtNewsBrowser(launcher, self)
         lay.addWidget(self.browser, 1)
         self._loaded = False
+        self._rendered_hash: Optional[str] = None
+        self._has_bg = False
 
     def ensure_loaded(self):
         if not self._loaded:
             self._loaded = True
             self.reload()
 
+    def _apply_news(self, html, bg_bytes, body_bg, body_fg, link):
+        self.status.setVisible(False)
+        self.status.setText("")
+        self.browser.setStyleSheet(f"QTextBrowser {{ background: {body_bg}; color: {body_fg}; border: none; border-radius: 0; }}")
+        self.browser.document().setDefaultStyleSheet(f"body, p, li, td, div {{ color: {body_fg}; }} a {{ color: {link}; }}")
+        self._has_bg = False
+        if bg_bytes:
+            pix = QtGui.QPixmap()
+            pix.loadFromData(bg_bytes)
+            if not pix.isNull():
+                self.browser.set_background(pix)
+                self.browser.setStyleSheet(f"QTextBrowser {{ background: transparent; color: {body_fg}; border: none; border-radius: 0; }}")
+                self.browser.viewport().setAutoFillBackground(False)
+                self._has_bg = True
+        else:
+            self.browser.set_background(None)
+        self.browser.setHtml(html)
+
     def reload(self):
-        self.status.setVisible(True)
-        self.status.setText(_tr(self.launcher, "LOADING_NEWS", "Loading news..."))
+        cached = _news_load_cache()
+        if cached is not None:
+            raw_cached, css_cached, meta_cached = cached
+            html_c, bg_url_c, body_bg_c, body_fg_c, link_c, _ = _news_html_transform(
+                raw_cached, self.launcher.theme, NEWS_URL, cached_css=css_cached, fetch_css=False
+            )
+            bg_c = None
+            if bg_url_c:
+                with contextlib.suppress(Exception):
+                    bg_c = _news_cached_asset(bg_url_c, allow_network=False)
+            cached_hash = str(meta_cached.get("sha256") or hashlib.sha256(raw_cached.encode("utf-8")).hexdigest())
+            self._rendered_hash = cached_hash
+            self._apply_news(html_c, bg_c, body_bg_c, body_fg_c, link_c)
+        else:
+            meta_cached = {}
+            css_cached = ""
+            self.status.setVisible(True)
+            self.status.setText(_tr(self.launcher, "LOADING_NEWS", "Loading news..."))
+
+        already_rendered_hash = self._rendered_hash
+        already_has_bg = self._has_bg
+        cached_css_sha = str(meta_cached.get("css_sha256") or "")
 
         def work():
-            r = _http_session.get(NEWS_URL, timeout=20)
+            headers: Dict[str, str] = {}
+            if meta_cached.get("etag"):
+                headers["If-None-Match"] = str(meta_cached["etag"])
+            if meta_cached.get("last_modified"):
+                headers["If-Modified-Since"] = str(meta_cached["last_modified"])
+            r = _http_session.get(NEWS_URL, headers=headers, timeout=20)
+            if r.status_code == 304:
+                return {"changed": False}
             r.raise_for_status()
-            html, bg_url, body_bg, body_fg, link = _news_html_transform(r.text, self.launcher.theme, NEWS_URL)
+            raw_html = r.text
+            new_sha = hashlib.sha256(raw_html.encode("utf-8")).hexdigest()
+            html, bg_url, body_bg, body_fg, link, css_text = _news_html_transform(
+                raw_html, self.launcher.theme, NEWS_URL, cached_css=css_cached, fetch_css=True
+            )
+            css_sha = hashlib.sha256(css_text.encode("utf-8")).hexdigest()
+            new_meta = {
+                "url": NEWS_URL,
+                "etag": r.headers.get("ETag", ""),
+                "last_modified": r.headers.get("Last-Modified", ""),
+                "sha256": new_sha,
+                "css_sha256": css_sha,
+                "updated_at": time.time(),
+            }
+            with contextlib.suppress(Exception):
+                _news_save_cache(raw_html, css_text, new_meta)
+            unchanged = (
+                already_rendered_hash == new_sha
+                and (not cached_css_sha or cached_css_sha == css_sha)
+            )
             bg_pix = None
             if bg_url:
                 try:
-                    bg_pix = _cached_image_get(bg_url)
+                    bg_pix = _news_cached_asset(bg_url)
                 except Exception:
                     bg_pix = None
-            return html, bg_pix, body_bg, body_fg, link
+            if unchanged and (not bg_url or already_has_bg or not bg_pix):
+                return {"changed": False}
+            return {
+                "changed": True,
+                "hash": new_sha,
+                "html": html,
+                "bg_bytes": bg_pix,
+                "body_bg": body_bg,
+                "body_fg": body_fg,
+                "link": link,
+            }
 
         def done(result):
-            html, bg_bytes, body_bg, body_fg, link = result
-            self.status.setVisible(False)
-            self.browser.setStyleSheet(f"QTextBrowser {{ background: {body_bg}; color: {body_fg}; border: none; border-radius: 0; }}")
-            self.browser.document().setDefaultStyleSheet(f"body, p, li, td, div {{ color: {body_fg}; }} a {{ color: {link}; }}")
-            if bg_bytes:
-                pix = QtGui.QPixmap()
-                pix.loadFromData(bg_bytes)
-                if not pix.isNull():
-                    self.browser.set_background(pix)
-                    self.browser.setStyleSheet(f"QTextBrowser {{ background: transparent; color: {body_fg}; border: none; border-radius: 0; }}")
-                    self.browser.viewport().setAutoFillBackground(False)
-            self.browser.setHtml(html)
-            self.status.setText("")
+            if not result or not result.get("changed"):
+                return
+            self._rendered_hash = result["hash"]
+            self._apply_news(result["html"], result["bg_bytes"], result["body_bg"], result["body_fg"], result["link"])
 
         def fail(err):
+            if self._rendered_hash is not None:
+                print(f"[News] revalidation failed, keeping cached page: {err}")
+                return
             self.status.setVisible(True)
             self.status.setText(_tr(self.launcher, "FAILED_LOAD_NEWS", "Could not load news.") + f" ({err})")
             self.browser.setHtml(f"<h2>{_tr(self.launcher, 'UPDATE_NOTES', 'News')}</h2><p>{_tr(self.launcher, 'FAILED_LOAD_NEWS', 'Could not load news.')}</p><p>{NEWS_URL}</p><p>{err}</p>")
         _qt_run_bg(work, done, fail)
 
-
 class QtLogPage(QtWidgets.QWidget):
     COLORS = {"error": "#f25c5c", "warning": "#ffc107", "info": "#74c0fc", "success": "#3bc652", None: None}
-
     def __init__(self, launcher, parent=None):
         super().__init__(parent)
         self.launcher = launcher
@@ -8969,7 +9781,6 @@ class QtLogPage(QtWidgets.QWidget):
             messagebox.showinfo(_tr(self.launcher, "LOGS_EXPORT_TITLE", "Export log"), _tr(self.launcher, "LOGS_EXPORT_SUCCESS", "Saved") + f"\n{path}")
         except Exception as e:
             messagebox.showerror(_tr(self.launcher, "LOGS_EXPORT_TITLE", "Export log"), str(e))
-
     # feature from modrinth
     def upload_mclogs(self):
         if not self.launcher._log_buffer:
@@ -9006,13 +9817,20 @@ class QtLogPage(QtWidgets.QWidget):
 
 class QtMcVersionCombo(QtWidgets.QComboBox):
     TYPE_FILTERS = (("snapshot", "QT_SHOW_SNAPSHOTS", "Snapshots"), ("old_beta", "QT_SHOW_BETAS", "Betas"), ("old_alpha", "QT_SHOW_ALPHAS", "Alphas"))
-
     def __init__(self, parent=None):
         super().__init__(parent)
         self.types = {"release"}
         self.setMaxVisibleItems(14)
         self.setMinimumContentsLength(12)
         self.fill()
+        if not self.count():
+            self._refresh()
+
+    def _refresh(self):
+        def refill():
+            with contextlib.suppress(RuntimeError):
+                self.fill()
+        refresh_versions(lambda ok, err: ok and _qt_later(refill))
 
     def filter_row(self):
         box = QtWidgets.QWidget()
@@ -9056,11 +9874,8 @@ class QtMcVersionCombo(QtWidgets.QComboBox):
 
     def showPopup(self):
         super().showPopup()
-        refresh_versions(lambda ok, err: ok and _qt_later(self.fill))
-
-
-_ITEM_TEXTURES = []
-
+        self._refresh()
+_ITEM_TEXTURES: List[Any] = []
 
 def _item_texture_sources():
     if _ITEM_TEXTURES:
@@ -9080,7 +9895,6 @@ def _item_texture_sources():
             break
     return _ITEM_TEXTURES
 
-
 def _random_item_sprite(rng):
     sources = _item_texture_sources()
     for _ in range(12 if sources else 0):
@@ -9094,7 +9908,6 @@ def _random_item_sprite(rng):
             return img
     return None
 
-
 def _identicon_sprite(rng, color):
     img = QtGui.QImage(8, 8, QtGui.QImage.Format_ARGB32)
     img.fill(Qt.transparent)
@@ -9104,7 +9917,6 @@ def _identicon_sprite(rng, color):
                 img.setPixelColor(x, y, color)
                 img.setPixelColor(7 - x, y, color)
     return img
-
 
 def _generate_instance_icon(rng=None):
     rng = rng or random.Random()
@@ -9134,7 +9946,6 @@ def _generate_instance_icon(rng=None):
     p.end()
     return img
 
-
 def _generated_icon_file():
     path = Path(tempfile.gettempdir()) / f"oranglauncher-icon-{uuid_module.uuid4().hex}.png"
     _generate_instance_icon().save(str(path), "PNG")
@@ -9146,7 +9957,6 @@ def _set_instance_icon(inst, path):
     if Path(path).resolve() != dest.resolve():
         _qimage_thumbnail(path, 128).save(str(dest), "PNG")
     (inst.base_path / "icon.txt").write_text(str(dest), encoding="utf-8")
-
 
 def _qt_fill_java_combo(combo, current=""):
     combo.blockSignals(True)
@@ -9167,7 +9977,6 @@ def _qt_fill_java_combo(combo, current=""):
         combo.setCurrentIndex(0)
     combo.blockSignals(False)
 
-
 def _qt_select_java(combo, path):
     idx = combo.findData(path)
     if idx < 0:
@@ -9184,7 +9993,6 @@ def _qt_java_combo_activated(combo):
         _qt_select_java(combo, path)
     else:
         combo.setCurrentIndex(0)
-
 
 def _instance_icon_pixmap(launcher, instance, size=64):
     icon_file = instance.base_path / "icon.txt"
@@ -9211,7 +10019,6 @@ def _instance_icon_pixmap(launcher, instance, size=64):
         return QtGui.QPixmap()
     pix = _qt_pixmap_from_path(path, (size, size))
     return pix if pix is not None else QtGui.QPixmap()
-
 
 class QtInstanceCard(QtWidgets.QFrame):
     def __init__(self, page, instance, selected):
@@ -9275,7 +10082,6 @@ class QtInstanceCard(QtWidgets.QFrame):
             self.page.select_instance(self.instance.instance_id)
         super().mousePressEvent(event)
 
-
 class QtInstanceFormDialog(QtWidgets.QDialog):
     def __init__(self, launcher, parent=None):
         super().__init__(parent)
@@ -9331,8 +10137,9 @@ class QtInstanceFormDialog(QtWidgets.QDialog):
         self._lv_label = _qt_label(_tr(launcher, "GAME_PROFILES_LOADER_VERSION", _qt_t("QT_LOADER_VERSION", "Loader version")))
         form.addRow(self._lv_label, self.loader_version)
         self.ram = QtWidgets.QSpinBox()
-        self.ram.setRange(1, max(2, (_get_system_ram_mb() - 1024) // 1024))
-        self.ram.setValue(min(4, self.ram.maximum()))
+        _max_gb = 1 if _is_32bit_arch() else max(2, (_get_system_ram_mb() - 1024) // 1024)
+        self.ram.setRange(1, _max_gb)
+        self.ram.setValue(min(1 if _is_32bit_arch() else 4, self.ram.maximum()))
         self.ram.setSuffix(" GB")
         self._ram_label = _qt_label(_tr(launcher, "GAME_PROFILES_RAM", _qt_t("QT_MEMORY", "Memory")))
         form.addRow(self._ram_label, self.ram)
@@ -9512,7 +10319,6 @@ class QtInstanceFormDialog(QtWidgets.QDialog):
         self.result_instance = inst
         self.accept()
 
-
 class QtInstancesPage(QtWidgets.QWidget):
     def __init__(self, launcher, parent=None):
         super().__init__(parent)
@@ -9563,13 +10369,10 @@ class QtInstancesPage(QtWidgets.QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         _qt_later(self.refresh)
-
     def select_text(self, selected):
         return _qt_t("QT_SELECTED", "Selected") if selected else _tr(self.launcher, "GAME_PROFILES_SELECT", "Select")
-
     def edit_text(self):
         return _tr(self.launcher, "GAME_PROFILES_EDIT", _qt_t("QT_EDIT", "Edit"))
-
     def card_width(self):
         cached = getattr(self, "_card_width", None)
         if cached:
@@ -9585,11 +10388,9 @@ class QtInstancesPage(QtWidgets.QWidget):
         need = max(widths[0], widths[1]) + widths[2] + 28 + 6 + 12
         self._card_width = max(250, min(need, 420))
         return self._card_width
-
     def _columns(self):
         width = max(self.scroll.viewport().width(), 300)
         return max(1, width // (self.card_width() + 12))
-
     def refresh(self, force=False):
         q = self.search.text().strip().lower()
         visible = _visible_instances(self.instance_manager, self.launcher)
@@ -9614,24 +10415,20 @@ class QtInstancesPage(QtWidgets.QWidget):
         for idx, card in enumerate(cards):
             card.setFixedWidth(self._card_width)
             self.grid.addWidget(card, idx // cols, idx % cols)
-
     def select_instance(self, instance_id):
         if self.instance_manager.selected_instance_id == instance_id:
             return
         self.instance_manager.set_selected_instance(instance_id)
         self.launcher.refresh_instance_display()
         self.refresh(force=True)
-
     def selected(self):
         return self.instance_manager.get_selected_instance()
-
     def new_instance(self):
         dlg = QtInstanceFormDialog(self.launcher, self)
         if dlg.exec() == QtWidgets.QDialog.Accepted and dlg.result_instance is not None:
             self.instance_manager.set_selected_instance(dlg.result_instance.instance_id)
             self.launcher.refresh_instance_display()
             self.refresh(force=True)
-
     def duplicate_selected(self):
         source = self.selected()
         if not source:
@@ -9691,7 +10488,6 @@ class QtInstancesPage(QtWidgets.QWidget):
             messagebox.showinfo(_tr(self.launcher, "GAME_PROFILES_DELETE", _qt_t("QT_DELETE", "Delete")), _qt_t("QT_SELECT_INSTANCE_FIRST", "Select an instance first."))
             return
         self.delete_instance(inst)
-
     def delete_instance(self, inst):
         if not messagebox.askyesno(_tr(self.launcher, "GAME_PROFILES_DELETE_CONFIRM_TITLE", "Delete instance"),
                                    _tr(self.launcher, "GAME_PROFILES_DELETE_CONFIRM_MSG", "Delete '{name}' and all of its files?").format(name=inst.name)):
@@ -9700,14 +10496,12 @@ class QtInstancesPage(QtWidgets.QWidget):
         self.launcher.refresh_instance_display()
         self.show_list()
         self.refresh(force=True)
-
     def edit_selected(self):
         inst = self.selected()
         if not inst:
             messagebox.showinfo(_tr(self.launcher, "GAME_PROFILES_EDIT", _qt_t("QT_EDIT", "Edit")), _qt_t("QT_SELECT_INSTANCE_FIRST", "Select an instance first."))
             return
         self.open_editor(inst)
-
     def open_selected_folder(self):
         inst = self.selected()
         if not inst:
@@ -9715,18 +10509,15 @@ class QtInstancesPage(QtWidgets.QWidget):
             return
         inst.minecraft_dir.mkdir(parents=True, exist_ok=True)
         open_path_native(inst.minecraft_dir)
-
     def open_editor(self, inst):
         if self.editor is None:
             self.editor = QtInstanceEditor(self.launcher, self)
             self.stack.addWidget(self.editor)
         self.editor.open(inst)
         self.stack.setCurrentWidget(self.editor)
-
     def show_list(self):
         self.stack.setCurrentWidget(self.list_page)
         self.refresh(force=True)
-
     def import_instance(self):
         patterns = "*.zip *.orangpack *.mrpack *.hpack" if _horizon_enabled(self.launcher) else "*.zip *.orangpack *.mrpack"
         path = _pick_open_file(title=_qt_t("QT_IMPORT_INSTANCE_OR_PACK", "Import instance or pack"), filetypes=[(_qt_t("QT_FT_INSTANCES_PACKS", "Instances and packs"), patterns), (_qt_t("QT_FT_ALL", "All files"), "*.*")])
@@ -9821,8 +10612,7 @@ class QtInstancesPage(QtWidgets.QWidget):
         path = _pick_open_file(title=title, filetypes=[(title, pattern), (_qt_t("QT_FT_ALL", "All files"), "*.*")])
         if path:
             handler(path)
-_MOD_META_CACHE = {}
-
+_MOD_META_CACHE: Dict[Any, Any] = {}
 def _toml_loads_lenient(text):
     with contextlib.suppress(Exception):
         return tomllib.loads(text)
@@ -9844,14 +10634,6 @@ def _toml_loads_lenient(text):
             value = value[1:].split(value[0])[0]
         current[key.strip()] = value
     return {"mods": mods}
-
-
-
-
-
-
-
-
 
 def _manifest_value(zf, key):
     with contextlib.suppress(Exception):
@@ -9984,17 +10766,14 @@ class QtModsPanel(QtWidgets.QWidget):
     def load(self, instance):
         self.instance = instance
         self.refresh()
-
     def _is_horizon(self):
         return bool(self.instance is not None and self.instance.is_horizon())
-
     def _mods_dir(self):
         if self._is_horizon():
             d = self.instance.horizon_mods_dir
             return d.resolve() if d.is_symlink() else d
         d = self.instance.mods_dir
         return d.resolve() if d.is_symlink() else d
-
     # hmod
     def _horizon_mod_entries(self):
         entries = []
@@ -10224,22 +11003,6 @@ class QtModsPanel(QtWidgets.QWidget):
                 if mid:
                     horizon_set_mod_enabled(self.instance.minecraft_dir, mid, not bool(states.get(mid, False)))
             self.refresh()
-
-
-
-
-
-
-
-    # shit toggle, i hate it but love it
-
-
-
-
-
-
-
-
             return
         paths = self._selected_paths()
         if not paths:
@@ -10390,13 +11153,10 @@ class QtPackUpdateDialog(QtWidgets.QDialog):
 
     def start(self):
         self.show()
-
         def progress(cur, total, msg):
             _qt_later(lambda: (self.bar.setValue(int(cur / max(total, 1) * 100)), self.status.setText(str(msg))))
-
         def work():
             return self.updater.scan_dir(self.directory, self.loader, self.game_version, exts=self.exts, progress=progress, stop_event=self.cancel_event)
-
         def done(scan):
             if self.cancel_event.is_set():
                 return
@@ -10800,15 +11560,12 @@ class QtPacksPanel(QtWidgets.QWidget):
         col = {"box": box, "list": lst, "count": count, "info": info, "kind": kind, "upd_btn": upd_btn, "brw_btn": brw_btn}
         lst.itemSelectionChanged.connect(lambda c=col: self._on_select(c))
         return col
-
     def _dir(self, kind):
         d = self.instance.resourcepacks_dir if kind == "resourcepacks" else self.instance.shaderpacks_dir
         return d.resolve() if d.is_symlink() else d
-
     def load(self, instance):
         self.instance = instance
         self.refresh()
-
     def refresh(self):
         is_horizon = bool(self.instance is not None and self.instance.is_horizon())
         for col in (self.rp, self.sp):
@@ -10878,12 +11635,10 @@ class QtPacksPanel(QtWidgets.QWidget):
             except Exception as e:
                 print(f"[Packs] remove {n}: {e}")
         self.refresh()
-
     def open_folder(self, kind):
         d = self._dir(kind)
         d.mkdir(parents=True, exist_ok=True)
         open_path_native(d)
-
     def update(self, kind):
         inst = self.instance
         d = self._dir(kind)
@@ -10893,16 +11648,12 @@ class QtPacksPanel(QtWidgets.QWidget):
             return
         title = _tr(self.launcher, "RES_SH_RP_TITLE", "Resource packs") if kind == "resourcepacks" else _tr(self.launcher, "RES_SH_SP_TITLE", "Shader packs")
         QtPackUpdateDialog(self.launcher, d, loader, inst.version, (".zip",), _qt_t("QT_UPDATE", "Update") + ": " + title, on_done=self.refresh, parent=self).start()
-
     def browse(self, kind):
         self.launcher.instance_manager.set_selected_instance(self.instance.instance_id)
         self.launcher.show_content("resourcepack" if kind == "resourcepacks" else "shader")
-
-
 class QtInstanceEditor(QtWidgets.QWidget):
     TABS = ["Customization", "Mem and Video", "Modpack Management", "Mods", "Servers and Worlds", "Resource packs and Shader packs", "Sharing", "Screenshots", "Other settings", "Versions"]
     TAB_KEYS = {"Customization": "QT_TAB_CUSTOMIZATION", "Mem and Video": "QT_TAB_MEM_VIDEO", "Modpack Management": "QT_TAB_MODPACK", "Mods": "QT_TAB_MODS", "Servers and Worlds": "QT_TAB_SERVERS_WORLDS", "Resource packs and Shader packs": "QT_TAB_PACKS", "Sharing": "QT_TAB_SHARING", "Screenshots": "QT_TAB_SCREENSHOTS", "Other settings": "QT_TAB_OTHER", "Versions": "QT_TAB_VERSIONS"}
-
     def __init__(self, launcher, page, parent=None):
         super().__init__(parent)
         self.launcher = launcher
@@ -10938,7 +11689,6 @@ class QtInstanceEditor(QtWidgets.QWidget):
             self.pages[name] = w
             self.tabs.addTab(w, _qt_t(self.TAB_KEYS[name], name))
         self.tabs.currentChanged.connect(lambda idx: self._load_tab(self.TABS[idx]))
-
     def _build_header(self, lay):
         head = QtWidgets.QHBoxLayout()
         head.setSpacing(12)
@@ -10958,22 +11708,20 @@ class QtInstanceEditor(QtWidgets.QWidget):
         head.addWidget(_qt_button(_tr(L, "PLAY", "Play"), self.play, kind="accent"))
         head.addWidget(_qt_button(_tr(L, "RES_SH_OPEN_FOLDER", "Open folder"), self.open_folder, icon="folder", launcher=L))
         lay.addLayout(head)
-
     def open(self, instance):
         self.instance = instance
         self._loaded = set()
         self._apply_instance_mode()
         self.refresh_header()
         self._load_tab(self.TABS[self.tabs.currentIndex()])
-
     # controler of instance settings
     def _apply_instance_mode(self):
         inst = self.instance
         is_horizon = bool(inst is not None and inst.is_horizon())
         mv_idx = self.TABS.index("Mem and Video")
-        self.tabs.setTabText(mv_idx, _qt_t("QT_HORIZON_TAB_VIDEO", "Horizon & Video") if is_horizon else _qt_t("QT_TAB_MEM_VIDEO", "Mem and Video"))
-        vr_idx = self.TABS.index("Versions")
-        self.tabs.setTabText(vr_idx, _qt_t("QT_HORIZON_TAB_BUILD", "Horizon Build") if is_horizon else _qt_t("QT_TAB_VERSIONS", "Versions"))
+        self.tabs.setTabText(mv_idx, (_qt_t("QT_HORIZON_TAB_VIDEO", "Horizon & Video") if is_horizon else _qt_t("QT_TAB_MEM_VIDEO", "Mem and Video")).replace("&", "&&"))
+        self.tabs.setTabVisible(self.TABS.index("Versions"), not is_horizon)
+        self._update_modpack_tab()
         if hasattr(self, "mv_memory_card"):
             self.mv_memory_card.setVisible(not is_horizon)
             self.mv_zink_row.setVisible(not is_horizon)
@@ -10983,17 +11731,12 @@ class QtInstanceEditor(QtWidgets.QWidget):
         if hasattr(self, "ot_java_compat_card"):
             self.ot_java_compat_card.setVisible(not is_horizon)
             self.ot_horizon_card.setVisible(is_horizon)
-        if hasattr(self, "vr_java_card"):
-            self.vr_java_card.setVisible(not is_horizon)
-            self.vr_lwjgl_card.setVisible(not is_horizon)
-            self.vr_java_btns_box.setVisible(not is_horizon)
-            self.vr_installed_header.setVisible(not is_horizon)
-            self.vr_installed.setVisible(not is_horizon)
-            self.vr_horizon_card.setVisible(is_horizon)
-
+        if not self.tabs.isTabVisible(self.tabs.currentIndex()):
+            self.tabs.setCurrentIndex(0)
+    def _update_modpack_tab(self):
+        self.tabs.setTabVisible(self.TABS.index("Modpack Management"), bool(self._pack_meta()))
     def close_editor(self):
         self.page.show_list()
-
     def refresh_header(self):
         inst = self.instance
         if inst is None:
@@ -11007,7 +11750,6 @@ class QtInstanceEditor(QtWidgets.QWidget):
         ram_mb = self._ram_to_mb(inst.ram)
         ram_text = f"{ram_mb // 1024} GB" if ram_mb % 1024 == 0 else f"{ram_mb / 1024:.1f} GB"
         self.subtitle.setText(f"Minecraft {inst.version}  ·  {(inst.mod_loader or 'vanilla').title()}" + (f" {inst.loader_version}" if inst.loader_version else "") + f"  ·  {ram_text} " + _qt_t("QT_RAM", "RAM"))
-
     def _load_tab(self, name):
         if self.instance is None:
             return
@@ -11257,6 +11999,8 @@ class QtInstanceEditor(QtWidgets.QWidget):
         self.mv_memory_card = card = _Card(_qt_t("QT_MEMORY", "Memory"))
         total_mb = _get_system_ram_mb()
         usable = max(total_mb - 1024, 1024)
+        if _is_32bit_arch():
+            usable = min(usable, 1536)
         self.mv_min = card.add(self._slider_row(_qt_t("QT_MEM_MIN", "Minimum memory (Xms)"), 256, usable, 128, "MB"))
         self.mv_max = card.add(self._slider_row(_qt_t("QT_MEM_MAX", "Maximum memory (Xmx)"), 512, usable, 256, "MB"))
         self.mv_perm = card.add(self._slider_row(_qt_t("QT_MEM_PERM", "PermGen / Metaspace"), 0, 2048, 64, "MB", zero_text=_qt_t("QT_DEFAULT", "default")))
@@ -11443,7 +12187,6 @@ class QtInstanceEditor(QtWidgets.QWidget):
             self.hz_hide_break.set(ext.get("hideBlockParticles", "false").lower() == "true")
         for w in self.pages["Mem and Video"].findChildren(_ToggleRow):
             w.refresh()
-
     # this some
     def _save_mem_video(self):
         inst = self.instance
@@ -11552,6 +12295,7 @@ class QtInstanceEditor(QtWidgets.QWidget):
 
     def _load_modpack(self):
         meta = self._pack_meta()
+        self._update_modpack_tab()
         self.mp_versions_box.clear()
         self.mp_versions = []
         linked = bool(meta)
@@ -11711,8 +12455,7 @@ class QtInstanceEditor(QtWidgets.QWidget):
     def _build_packs(self):
         self.packs = QtPacksPanel(self)
         return self.packs
-
-    # orangpack my beloved (it's just a zip, try with 7zip)
+    # orangpack my beloved
     def _build_sharing(self):
         page, lay = self._page()
         card = _Card(_qt_t("QT_EXPORT", "Export"))
@@ -11864,9 +12607,7 @@ class QtInstanceEditor(QtWidgets.QWidget):
         self.launcher.set_status(_qt_t("QT_EXPORTING", "Exporting..."))
 
         def work():
-            return export_instance_pack(inst, path, fmt, selected, log_fn=self.launcher._safe_append_log,
-                                        progress_fn=lambda i, t, n: self.launcher._submit_progress_update(int(i / max(t, 1) * 100), _qt_t("QT_EXPORTING_FILE", "Exporting {name}").format(name=n)))
-
+            return export_instance_pack(inst, path, fmt, selected, log_fn=self.launcher._safe_append_log, progress_fn=lambda i, t, n: self.launcher._submit_progress_update(int(i / max(t, 1) * 100), _qt_t("QT_EXPORTING_FILE", "Exporting {name}").format(name=n)))
         def done(out):
             self.launcher.set_status(_qt_t("QT_READY", "Ready"))
             self.launcher._submit_progress_update(0, _qt_t("QT_READY", "Ready"))
@@ -11905,7 +12646,6 @@ class QtInstanceEditor(QtWidgets.QWidget):
     def _screenshot_dir(self):
         d = self.instance.minecraft_dir / "screenshots"
         return d.resolve() if d.is_symlink() else d
-
     # I never used this and never use it. there is SUPER + SHIFT + S
     def _load_screenshots(self):
         if self.instance is None:
@@ -11982,21 +12722,28 @@ class QtInstanceEditor(QtWidgets.QWidget):
         page, lay = self._page()
         self.ot_java_compat_card = card = _Card(_qt_t("QT_COMPAT", "Compatibility"))
         self.ot_legacy = _Var(False)
-        card.add(_ToggleRow(_qt_t("QT_LEGACY_FIXES", "Legacy client fixes (old Minecraft versions)"),
-                            _qt_t("QT_LEGACY_FIXES_DESC", "Adds the JVM flags old clients need (legacy merge sort, xrandr guard, macOS first-thread) and keeps Mojang's session endpoints reachable for skins on 1.7-1.16. Only affects versions below 1.13."), self.ot_legacy))
+        card.add(_ToggleRow(_qt_t("QT_LEGACY_FIXES", "Legacy client fixes (old Minecraft versions)"), _qt_t("QT_LEGACY_FIXES_DESC", "Adds the JVM flags old clients need (legacy merge sort, xrandr guard, macOS first-thread) and keeps Mojang's session endpoints reachable for skins on 1.7-1.16. Only affects versions below 1.13."), self.ot_legacy))
         self.ot_anti = _Var(True)
-        card.add(_ToggleRow(_qt_t("QT_ANTI_BAN", "Bypass Mojang's blocked-server list"),
-                            _qt_t("QT_ANTI_BAN_DESC", "Removes Mojang's server block list provider from the game's classpath, so servers on the secret sessionserver.mojang.com/blockedservers list can still be joined. Works on 1.16.4 and newer. Turn it off if a server refuses the connection."), self.ot_anti))
+        card.add(_ToggleRow(_qt_t("QT_ANTI_BAN", "Bypass Mojang's blocked-server list"), _qt_t("QT_ANTI_BAN_DESC", "Removes Mojang's server block list provider from the game's classpath, so servers on the secret sessionserver.mojang.com/blockedservers list can still be joined. Works on 1.16.4 and newer. Turn it off if a server refuses the connection."), self.ot_anti))
         self.ot_demo = _Var(False)
-        card.add(_ToggleRow(_qt_t("QT_DEMO_MODE", "Launch the demo version (--demo)"),
-                            _qt_t("QT_DEMO_MODE_DESC", "Passes --demo to the game. Use this if you want to try the Java Edition demo: it starts the demo world with the 5 in-game day limit, no account purchase needed."), self.ot_demo))
-        if platform.system() == "Linux":
+        card.add(_ToggleRow(_qt_t("QT_DEMO_MODE", "Launch the demo version (--demo)"), _qt_t("QT_DEMO_MODE_DESC", "Passes --demo to the game. Use this if you want to try the Java Edition demo: it starts the demo world with the 5 in-game day limit, no account purchase needed."), self.ot_demo))
+        if _is_unix_desktop():
             self.ot_backend = QtWidgets.QComboBox()
             self.ot_backend.addItem(_qt_t("QT_BACKEND_X11", "X11 / XWayland (compatible, default)"), "x11")
             self.ot_backend.addItem(_qt_t("QT_BACKEND_WAYLAND", "Wayland (native, needs LWJGL 3.3.3+)"), "wayland")
             card.add(_qt_form_row(_qt_t("QT_DISPLAY_BACKEND", "Display backend"), self.ot_backend, _qt_t("QT_DISPLAY_BACKEND_HINT", "Native Wayland needs LWJGL 3.3.3+ and a client that tolerates GLFW's missing window-icon support (recent versions, or a Wayland-fix mod on 1.20.1 and older); XWayland is the safe default.")))
         lay.addWidget(card)
         self.ot_horizon_card = hcard = _Card(_qt_t("QT_HORIZON_RUNTIME_CARD", "Horizon Runtime"))
+        self.vr_hz_build = QtWidgets.QComboBox()
+        self.vr_hz_build.setMaximumWidth(360)
+        self.vr_hz_build.setEditable(True)
+        hcard.add(_qt_form_row(_qt_t("QT_HORIZON_BUILD", "Horizon build"), self.vr_hz_build, _qt_t("QT_HORIZON_AUTO_NOTE", "Installs and updates itself when you press Play.")))
+        self.vr_hz_status = _qt_label("", "hint", wrap=True)
+        hcard.add(self.vr_hz_status)
+        hbtns = QtWidgets.QHBoxLayout()
+        hbtns.addWidget(_qt_button(_qt_t("QT_HORIZON_OPEN_DIR", "Open Horizon folder"), lambda: (get_horizon_manager().root_dir.mkdir(parents=True, exist_ok=True), open_path_native(get_horizon_manager().root_dir)), icon="folder", launcher=self.launcher))
+        hbtns.addStretch(1)
+        hcard.add_layout(hbtns)
         self.ot_hz_client = QtWidgets.QLineEdit()
         hcard.add(_qt_form_row(_qt_t("QT_HORIZON_CUSTOM_CLIENT", "Custom horizon-client binary (optional)"), _qt_line_with_browse(self.ot_hz_client, lambda: self.ot_hz_client.setText(_pick_open_file(title=_qt_t("QT_HORIZON_PICK_CLIENT", "Select horizon-client executable")) or self.ot_hz_client.text()), text=_qt_t("QT_BROWSE", "Browse")), _qt_t("QT_HORIZON_CUSTOM_CLIENT_HINT", "Leave empty to use the managed Horizon build.")))
         self.ot_hz_prepare = QtWidgets.QLineEdit()
@@ -12037,6 +12784,7 @@ class QtInstanceEditor(QtWidgets.QWidget):
             idx = self.ot_backend.findData(inst.opt("display_backend", "") or "x11")
             self.ot_backend.setCurrentIndex(max(0, idx))
         if inst.is_horizon():
+            self._load_horizon_version()
             self.ot_hz_client.setText(str(inst.opt("horizon_client_path", "") or ""))
             self.ot_hz_prepare.setText(str(inst.opt("horizon_prepare_path", "") or ""))
             _, cap = horizon_read_mods_state(inst.minecraft_dir)
@@ -12054,6 +12802,8 @@ class QtInstanceEditor(QtWidgets.QWidget):
             inst.set_opt("horizon_quick_world", self.ot_hz_quick_world.text().strip())
             inst.set_opt("horizon_dev_sp", bool(self.ot_hz_dev_sp.get()))
             horizon_set_wasm_memory_cap(inst.minecraft_dir, int(self.ot_hz_wasm_cap.value()))
+            inst.loader_version = self.vr_hz_build.currentText().strip() or "nightly"
+            self._update_horizon_status_label()
             self.save(_qt_t("QT_OTHER_SAVED", "Other settings saved"))
             return
         inst.set_opt("legacy_fixes", bool(self.ot_legacy.get()))
@@ -12103,7 +12853,7 @@ class QtInstanceEditor(QtWidgets.QWidget):
         jl.addStretch(1)
         form.addRow(_qt_t("QT_JAVA_RUNTIME", "Java runtime"), jl)
         card.add_layout(form)
-        card.add(_qt_label(_qt_t("QT_JAVA_RUNTIME_HINT", "Automatic picks the Java version this Minecraft release needs (8, 17, 21 or 25) and downloads the newest patched build when missing or outdated."), "hint", wrap=True))
+        card.add(_qt_label(_qt_t("QT_JAVA_RUNTIME_HINT", "Automatic picks the Java version this Minecraft release needs (8, 17, 21, 25 or 27) and downloads the newest patched build when missing or outdated."), "hint", wrap=True))
         lay.addWidget(card)
         self.vr_lwjgl_card = card = _Card(_qt_t("QT_NATIVE_LIBS", "Native libraries (LWJGL)"))
         card.add(_qt_label(_qt_t("QT_LWJGL_EXPLAIN", "LWJGL is the library Minecraft uses to open its window, talk to the GPU and play sound. Minecraft ships its own copy; the old one bundled with 1.20.1 and earlier crashes on modern Linux desktops, so Automatic swaps in a newer one when needed."), "muted", wrap=True))
@@ -12137,29 +12887,7 @@ class QtInstanceEditor(QtWidgets.QWidget):
         self.vr_adv_box.setVisible(False)
         card.add(self.vr_adv_box)
         lay.addWidget(card)
-        self.vr_horizon_card = hcard = _Card(_qt_t("QT_HORIZON_BUILD_CARD", "Horizon Engine (Rust)"))
-        hcard.add(_qt_label(_qt_t("QT_HORIZON_BUILD_DESC", "Horizon runs Minecraft natively in Rust. Choose a Horizon build tag, install or update it, and prepare resources from your copy of Minecraft."), "muted", wrap=True))
-        hform = QtWidgets.QFormLayout()
-        hform.setLabelAlignment(Qt.AlignRight)
-        self.vr_hz_build = QtWidgets.QComboBox()
-        self.vr_hz_build.setMaximumWidth(360)
-        self.vr_hz_build.setEditable(True)
-        hform.addRow(_qt_t("QT_HORIZON_BUILD", "Horizon build"), self.vr_hz_build)
-        self.vr_hz_mc_lbl = _qt_label(HORIZON_DEFAULT_MC, "muted")
-        hform.addRow(_qt_t("QT_HORIZON_PINNED_MC", "Pinned Minecraft version"), self.vr_hz_mc_lbl)
-        hcard.add_layout(hform)
-        self.vr_hz_status = _qt_label("", "hint", wrap=True)
-        hcard.add(self.vr_hz_status)
-        hbtns = QtWidgets.QHBoxLayout()
         L = self.launcher
-        hbtns.addWidget(_qt_button(_qt_t("QT_SAVE", "Save"), self._save_horizon_version, kind="accent"))
-        hbtns.addWidget(_qt_button(_qt_t("QT_HORIZON_INSTALL_BUILD", "Install / Update build"), self._hz_install_build, icon="update", launcher=L))
-        hbtns.addWidget(_qt_button(_qt_t("QT_HORIZON_PREPARE_BTN", "Prepare resources"), self._hz_prepare_resources, icon="refresh", launcher=L))
-        hbtns.addWidget(_qt_button(_qt_t("QT_HORIZON_OPEN_DIR", "Open Horizon folder"), lambda: (get_horizon_manager().root_dir.mkdir(parents=True, exist_ok=True), open_path_native(get_horizon_manager().root_dir)), icon="folder", launcher=L))
-        hbtns.addStretch(1)
-        hcard.add_layout(hbtns)
-        hcard.setVisible(False)
-        lay.addWidget(hcard)
         self.vr_java_btns_box = QtWidgets.QWidget()
         btns = QtWidgets.QHBoxLayout(self.vr_java_btns_box)
         btns.setContentsMargins(0, 0, 0, 0)
@@ -12253,9 +12981,6 @@ class QtInstanceEditor(QtWidgets.QWidget):
 
     def _load_versions(self):
         inst = self.instance
-        if inst.is_horizon():
-            self._load_horizon_version()
-            return
         self._vr_loading = True
         try:
             self.vr_mc.select(inst.version)
@@ -12333,7 +13058,7 @@ class QtInstanceEditor(QtWidgets.QWidget):
     def _load_horizon_version(self):
         inst = self.instance
         hm = get_horizon_manager()
-        build = inst.loader_version or hm.default_build_tag()
+        build = inst.loader_version or "nightly"
         self.vr_hz_build.blockSignals(True)
         self.vr_hz_build.clear()
         local_builds = hm.list_installed_builds()
@@ -12368,115 +13093,15 @@ class QtInstanceEditor(QtWidgets.QWidget):
             return
         hm = get_horizon_manager()
         build = self.vr_hz_build.currentText().strip() or inst.loader_version or "nightly"
-        custom_client = str(inst.opt("horizon_client_path", "") or "")
-        custom_prep = str(inst.opt("horizon_prepare_path", "") or "")
-        client_exe = hm.client_executable(build, custom_client)
-        prep_exe = hm.prepare_executable(build, custom_prep)
-        lines = []
-        mc_ver = inst.version or HORIZON_DEFAULT_MC
-        if client_exe:
-            api = hm.probe_launch_api(client_exe)
-            mc_ver = str(api.get("minecraft") or mc_ver)
-            lapi = str(api.get("launch_api") or "?")
-            hver = str(api.get("horizon") or build)
-            lines.append(_qt_t("QT_HORIZON_BUILD_INSTALLED", "Build installed: {ver} (Launch API {api})").format(ver=hver, api=lapi))
-        else:
-            lines.append(_qt_t("QT_HORIZON_BUILD_NOT_INSTALLED", "Build '{tag}' is not installed yet (downloads automatically on launch).").format(tag=build))
-        self.vr_hz_mc_lbl.setText(mc_ver)
-        if prep_exe:
-            prep_api = hm.probe_launch_api(prep_exe)
-            out_dir = hm.prepared_output_dir(mc_ver, build) if prep_api.get("has_launch_api") else (prep_exe.parent / ".local" / "horizon-client" / mc_ver)
-            ok, _ = hm.check_prepared(prep_exe, out_dir)
-            lines.append(_qt_t("QT_HORIZON_PREP_READY", "Resources: ready ({path})").format(path=out_dir) if ok else _qt_t("QT_HORIZON_PREP_NEEDED", "Resources: not prepared yet"))
-        self.vr_hz_status.setText("\n".join(lines))
-
-    def _save_horizon_version(self):
-        inst = self.instance
-        if inst is None or not inst.is_horizon():
-            return
-        build = self.vr_hz_build.currentText().strip() or "nightly"
-        inst.loader_version = build
-        hm = get_horizon_manager()
         client_exe = hm.client_executable(build, str(inst.opt("horizon_client_path", "") or ""))
-        if client_exe:
-            api = hm.probe_launch_api(client_exe)
-            if api.get("minecraft"):
-                inst.version = str(api["minecraft"])
-        self.save(_qt_t("QT_HORIZON_SETTINGS_SAVED", "Horizon settings saved"))
-        self._update_horizon_status_label()
-
-    def _hz_install_build(self):
-        inst = self.instance
-        if inst is None or not inst.is_horizon():
+        if client_exe is None:
+            self.vr_hz_status.setText(_qt_t("QT_HORIZON_BUILD_NOT_INSTALLED", "Build '{tag}' is not installed yet (downloads automatically on launch).").format(tag=build))
             return
-        build = self.vr_hz_build.currentText().strip() or "nightly"
-        inst.loader_version = build
-        self.instance_manager.save_instances()
-        self.vr_hz_status.setText(_qt_t("QT_HORIZON_DOWNLOADING", "Downloading Horizon {tag}...").format(tag=build))
 
-        def work():
-            hm = get_horizon_manager()
-            dest_dir = hm.install_build(build, log_fn=self.launcher._safe_append_log, progress_fn=self.launcher._submit_progress_update)
-            resolved_tag = dest_dir.name
-            if resolved_tag != inst.loader_version:
-                inst.loader_version = resolved_tag
-                self.instance_manager.save_instances()
-            exe = hm.client_executable(resolved_tag)
-            if exe:
-                api = hm.probe_launch_api(exe)
-                if api.get("minecraft"):
-                    inst.version = str(api["minecraft"])
-                    self.instance_manager.save_instances()
-            return resolved_tag
-
-        def done(tag):
-            self.launcher._submit_progress_update(0, _qt_t("QT_READY", "Ready"))
-            self.refresh_header()
-            self._update_horizon_status_label()
-            messagebox.showinfo(_qt_t("QT_HORIZON_BUILD_CARD", "Horizon Engine (Rust)"), _qt_t("QT_HORIZON_INSTALL_DONE", "Installed Horizon build: {tag}").format(tag=tag))
-
-        def fail(err):
-            self.launcher._submit_progress_update(0, _qt_t("QT_READY", "Ready"))
-            self._update_horizon_status_label()
-            messagebox.showerror(_qt_t("QT_HORIZON_BUILD_CARD", "Horizon Engine (Rust)"), str(err))
-
-        _qt_run_bg(work, done, fail)
-
-    def _hz_prepare_resources(self):
-        inst = self.instance
-        if inst is None or not inst.is_horizon():
-            return
-        build = self.vr_hz_build.currentText().strip() or inst.loader_version or "nightly"
-        self.vr_hz_status.setText(_qt_t("QT_HORIZON_PREPARING", "Preparing Horizon resources..."))
-
-        def work():
-            hm = get_horizon_manager()
-            custom_prep = str(inst.opt("horizon_prepare_path", "") or "")
-            resolved_build = build
-            if hm.prepare_executable(resolved_build, custom_prep) is None:
-                dest_dir = hm.install_build(resolved_build, log_fn=self.launcher._safe_append_log, progress_fn=self.launcher._submit_progress_update)
-                resolved_build = dest_dir.name
-                if resolved_build != inst.loader_version:
-                    inst.loader_version = resolved_build
-                    self.instance_manager.save_instances()
-            out_dir, api = hm.ensure_prepared(resolved_build, custom_prepare=custom_prep, log_fn=self.launcher._safe_append_log, progress_fn=self.launcher._submit_progress_update, force=False)
-            if api.get("minecraft"):
-                inst.version = str(api["minecraft"])
-                self.instance_manager.save_instances()
-            return str(out_dir)
-
-        def done(out_dir):
-            self.launcher._submit_progress_update(0, _qt_t("QT_READY", "Ready"))
-            self.refresh_header()
-            self._update_horizon_status_label()
-            messagebox.showinfo(_qt_t("QT_HORIZON_BUILD_CARD", "Horizon Engine (Rust)"), _qt_t("QT_HORIZON_PREP_DONE", "Horizon resources ready at:\n{path}").format(path=out_dir))
-
-        def fail(err):
-            self.launcher._submit_progress_update(0, _qt_t("QT_READY", "Ready"))
-            self._update_horizon_status_label()
-            messagebox.showerror(_qt_t("QT_HORIZON_BUILD_CARD", "Horizon Engine (Rust)"), str(err))
-
-        _qt_run_bg(work, done, fail)
+        def done(api):
+            if self.instance is inst:
+                self.vr_hz_status.setText(_qt_t("QT_HORIZON_BUILD_INSTALLED", "Build installed: {ver} (Launch API {api})").format(ver=api.get("horizon") or build, api=api.get("launch_api") or "?") + f"\nMinecraft {api.get('minecraft') or inst.version}")
+        _qt_run_bg(lambda: hm.probe_launch_api(client_exe), done, lambda e: None)
 
 
 class QtContentPage(QtWidgets.QWidget):
@@ -12493,6 +13118,7 @@ class QtContentPage(QtWidgets.QWidget):
         self.instances = []
         self._search_token = 0
         self._horizon_index = None
+        self._matched_instance = None
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(18, 12, 18, 10)
         lay.setSpacing(8)
@@ -12510,27 +13136,12 @@ class QtContentPage(QtWidgets.QWidget):
             top.addWidget(b)
         self.type_buttons["mod"].setChecked(True)
         top.addStretch(1)
-        self.source_box = QtWidgets.QWidget()
-        sbl = QtWidgets.QHBoxLayout(self.source_box)
-        sbl.setContentsMargins(0, 0, 8, 0)
-        sbl.setSpacing(4)
-        self.source_group = QtWidgets.QButtonGroup(self)
-        self.src_modrinth_btn = QtWidgets.QPushButton("Modrinth")
-        self.src_modrinth_btn.setObjectName("topnav")
-        self.src_modrinth_btn.setCheckable(True)
-        self.src_modrinth_btn.setChecked(True)
-        self.src_modrinth_btn.setCursor(Qt.PointingHandCursor)
-        self.src_modrinth_btn.clicked.connect(lambda *_: self.set_source("modrinth"))
-        self.src_horizon_btn = QtWidgets.QPushButton(_qt_t("QT_HORIZON_STORE_BTN", "Horizon"))
-        self.src_horizon_btn.setObjectName("topnav")
-        self.src_horizon_btn.setCheckable(True)
-        self.src_horizon_btn.setCursor(Qt.PointingHandCursor)
-        self.src_horizon_btn.clicked.connect(lambda *_: self.set_source("horizon"))
-        self.source_group.addButton(self.src_modrinth_btn)
-        self.source_group.addButton(self.src_horizon_btn)
-        sbl.addWidget(self.src_modrinth_btn)
-        sbl.addWidget(self.src_horizon_btn)
-        top.addWidget(self.source_box)
+        self.source_combo = QtWidgets.QComboBox()
+        for value, text in (("modrinth", "Modrinth"), ("curseforge", "CurseForge")):
+            self.source_combo.addItem(text, value)
+        self.source_combo.currentIndexChanged.connect(lambda *_: self.set_source(self.source_combo.currentData()))
+        top.addWidget(_qt_label(_qt_t("QT_SOURCE", "Source") + ":", "muted"))
+        top.addWidget(self.source_combo)
         top.addWidget(_qt_label(_qt_t("QT_INSTANCE", "Instance") + ":", "muted"))
         self.instance_combo = QtWidgets.QComboBox()
         self.instance_combo.setMinimumWidth(220)
@@ -12539,7 +13150,6 @@ class QtContentPage(QtWidgets.QWidget):
         lay.addLayout(top)
         srow = QtWidgets.QHBoxLayout()
         self.search = QtWidgets.QLineEdit()
-        self.search.setPlaceholderText(_tr(launcher, "CONTENT_SEARCH", "Search Modrinth..."))
         self.search.setClearButtonEnabled(True)
         self.search.returnPressed.connect(self.on_search)
         srow.addWidget(self.search, 1)
@@ -12548,7 +13158,7 @@ class QtContentPage(QtWidgets.QWidget):
             self.sort.addItem(text, value)
         self.sort.currentIndexChanged.connect(lambda *_: self.on_search())
         srow.addWidget(self.sort)
-        srow.addWidget(_qt_button(_tr(launcher, "CONTENT_SEARCH", "Search"), self.on_search, kind="accent"))
+        srow.addWidget(_qt_button(_qt_t("QT_SEARCH", "Search"), self.on_search, kind="accent"))
         lay.addLayout(srow)
         frow = QtWidgets.QHBoxLayout()
         self.version_label = _qt_label(_qt_t("QT_FILTER_VERSION", "Game version") + ":", "muted")
@@ -12577,12 +13187,14 @@ class QtContentPage(QtWidgets.QWidget):
         frow.addStretch(1)
         lay.addLayout(frow)
         self._categories = []
+        self._cf_categories = {}
         self._fill_version_filter()
         self._fill_loader_filter()
         self._apply_type_filter_defaults()
         for combo in (self.version_filter, self.loader_filter, self.category_filter, self.hz_kind_filter):
             combo.currentIndexChanged.connect(lambda *_: self._on_filter_changed())
         _qt_run_bg(self._load_categories, self._on_categories_loaded, lambda e: None)
+        _qt_run_bg(self._load_cf_categories, self._on_cf_categories_loaded, lambda e: None)
         self.status = _qt_label("", "muted", wrap=True)
         lay.addWidget(self.status)
         self.results_host = QtWidgets.QWidget()
@@ -12608,22 +13220,28 @@ class QtContentPage(QtWidgets.QWidget):
     def set_source(self, source):
         if source == "horizon" and not _horizon_enabled(self.launcher):
             source = "modrinth"
+        changed = source != self.source
         self.source = source
-        self.src_modrinth_btn.setChecked(source == "modrinth")
-        self.src_horizon_btn.setChecked(source == "horizon")
         self._sync_source_ui()
-        self.offset = 0
-        if self._searched:
+        if changed and self._searched:
             self.on_search()
 
     def _sync_source_ui(self):
         hz_enabled = _horizon_enabled(self.launcher)
-        self.source_box.setVisible(hz_enabled)
         if not hz_enabled and self.source == "horizon":
             self.source = "modrinth"
-            self.src_modrinth_btn.setChecked(True)
+        combo = self.source_combo
+        combo.blockSignals(True)
+        hz_idx = combo.findData("horizon")
+        if hz_enabled and hz_idx < 0:
+            combo.addItem(_qt_t("QT_HORIZON_STORE_BTN", "Horizon"), "horizon")
+        elif not hz_enabled and hz_idx >= 0:
+            combo.removeItem(hz_idx)
+        combo.setCurrentIndex(combo.findData(self.source))
+        combo.blockSignals(False)
+        is_cf = self.source == "curseforge"
         is_hz = self.source == "horizon"
-        self.search.setPlaceholderText(_qt_t("QT_HORIZON_SEARCH", "Search Horizon registry...") if is_hz else _tr(self.launcher, "CONTENT_SEARCH", "Search Modrinth..."))
+        self.search.setPlaceholderText(_qt_t("QT_HORIZON_SEARCH", "Search Horizon registry...") if is_hz else _qt_t("QT_SEARCH_IN", "Search {source}...").format(source="CurseForge" if is_cf else "Modrinth"))
         self.version_label.setVisible(not is_hz)
         self.version_filter.setVisible(not is_hz)
         self.loader_label.setVisible((not is_hz) and self.content_type in ("mod", "modpack"))
@@ -12645,23 +13263,22 @@ class QtContentPage(QtWidgets.QWidget):
                 break
         self.instance_combo.blockSignals(False)
         inst = self.target_instance()
-        if _horizon_enabled(self.launcher) and inst is not None and inst.is_horizon():
-            self.source = "horizon"
-            self.src_horizon_btn.setChecked(True)
-        elif not _horizon_enabled(self.launcher) or (inst is not None and not inst.is_horizon()):
-            self.source = "modrinth"
-            self.src_modrinth_btn.setChecked(True)
+        self._match_source(inst)
         self._sync_source_ui()
         self._refresh_instance_filter_labels()
 
+    def _match_source(self, inst):
+        if inst is None or inst.instance_id == self._matched_instance:
+            return
+        self._matched_instance = inst.instance_id
+        if inst.is_horizon():
+            self.source = "horizon"
+        elif self.source == "horizon":
+            self.source = "modrinth"
+
     def _on_instance_pick(self):
         inst = self.target_instance()
-        if _horizon_enabled(self.launcher) and inst is not None and inst.is_horizon():
-            self.source = "horizon"
-            self.src_horizon_btn.setChecked(True)
-        elif inst is not None and not inst.is_horizon():
-            self.source = "modrinth"
-            self.src_modrinth_btn.setChecked(True)
+        self._match_source(inst)
         self._sync_source_ui()
         self._refresh_instance_filter_labels()
         if self._searched:
@@ -12724,6 +13341,22 @@ class QtContentPage(QtWidgets.QWidget):
         self._categories = [c for c in cats if c.get("header") == "categories"]
         self._fill_category_filter()
 
+    def _load_cf_categories(self):
+        payload = _cf_api_get("/categories", {"gameId": 432}, timeout=20)
+        by_class = {}
+        for c in (payload.get("data") or []):
+            cid = c.get("classId")
+            if cid and not c.get("isClass") and c.get("name") and c.get("id"):
+                by_class.setdefault(int(cid), []).append((str(c["name"]), str(c["id"])))
+        for k in by_class:
+            by_class[k] = sorted(dict(by_class[k]).items(), key=lambda x: x[0].lower())
+        return by_class
+
+    def _on_cf_categories_loaded(self, cats):
+        self._cf_categories = cats or {}
+        if self.source == "curseforge":
+            self._fill_category_filter()
+
     # there are two types
     def _horizon_kinds_for_type(self):
         if self.content_type == "mod":
@@ -12743,10 +13376,16 @@ class QtContentPage(QtWidgets.QWidget):
             kinds = self._horizon_kinds_for_type()
             idx_data = self._horizon_index or {}
             names = sorted({str(c) for p in (idx_data.get("projects") or []) if isinstance(p, dict) and p.get("kind") in kinds for c in (p.get("categories") or []) if c})
+            for name in names:
+                combo.addItem(name.replace("-", " ").replace("_", " ").capitalize(), name)
+        elif self.source == "curseforge":
+            cid = CURSEFORGE_CLASS_IDS.get(self.content_type)
+            for label, value in self._cf_categories.get(cid, []):
+                combo.addItem(label, value)
         else:
             names = sorted({c.get("name") for c in self._categories if c.get("project_type") == self.content_type and c.get("name")})
-        for name in names:
-            combo.addItem(name.replace("-", " ").replace("_", " ").capitalize(), name)
+            for name in names:
+                combo.addItem(name.replace("-", " ").replace("_", " ").capitalize(), name)
         idx = combo.findData(current)
         combo.setCurrentIndex(idx if idx >= 0 else 0)
         combo.blockSignals(False)
@@ -12826,9 +13465,13 @@ class QtContentPage(QtWidgets.QWidget):
 
     def run_search(self):
         self._searched = True
+        self._search_token += 1
         self._clear_results()
         if self.source == "horizon":
             self._run_horizon_search()
+            return
+        if self.source == "curseforge":
+            self._run_curseforge_search()
             return
         instance = self.target_instance()
         if self.content_type == "mod" and instance is not None and self._is_vanilla(instance):
@@ -12874,6 +13517,44 @@ class QtContentPage(QtWidgets.QWidget):
                 self.status.setText(_tr(self.launcher, "CONTENT_RESULTS_COUNT", "{count} results").format(count=f"{total:,}") + suffix)
             self.scroll.verticalScrollBar().setValue(0)
             self._update_paging()
+        _qt_run_bg(work, done, lambda e: self.status.setText(_qt_t("QT_SEARCH_FAILED", "Search failed: {error}").format(error=e)))
+
+    def _run_curseforge_search(self):
+        instance = self.target_instance()
+        if self.content_type == "mod" and instance is not None and self._is_vanilla(instance):
+            self.status.setText(_tr(self.launcher, "CONTENT_VANILLA_WARNING", "The selected instance is vanilla; pick a modded instance to browse mods."))
+            self.total_hits = 0
+            self._update_paging()
+            return
+        query = self.search.text().strip()
+        sort = self.sort.currentData() or "relevance"
+        version = self.filter_version()
+        loader = self.filter_loader()
+        category = self.filter_category()
+        ctype = self.content_type
+        self.status.setText(_tr(self.launcher, "CONTENT_SEARCHING", "Searching..."))
+        self._search_token += 1
+        token = self._search_token
+        offset = self.offset
+
+        def work():
+            return curseforge_search(ctype, query=query, version=version, loader=loader, category_id=category, sort=sort, offset=offset, page_size=self.PAGE_SIZE)
+
+        def done(result):
+            if token != self._search_token:
+                return
+            hits, total = result
+            self.total_hits = total
+            for hit in hits:
+                self.results.insertWidget(self.results.count() - 1, self._make_row(hit))
+            if total == 0:
+                self.status.setText(_tr(self.launcher, "CONTENT_NO_RESULTS", "No results."))
+            else:
+                suffix = ((" " + _qt_t("QT_FOR_VERSION", "for {version}").format(version=version)) if version else "") + (f" ({loader})" if loader else "")
+                self.status.setText(_tr(self.launcher, "CONTENT_RESULTS_COUNT", "{count} results").format(count=f"{total:,}") + suffix + "  ·  CurseForge")
+            self.scroll.verticalScrollBar().setValue(0)
+            self._update_paging()
+
         _qt_run_bg(work, done, lambda e: self.status.setText(_qt_t("QT_SEARCH_FAILED", "Search failed: {error}").format(error=e)))
 
     # searcher
@@ -13012,29 +13693,13 @@ class QtContentPage(QtWidgets.QWidget):
             return
         chosen = versions[0]
         if choose:
-            dlg = QtWidgets.QDialog(self)
-            dlg.setWindowTitle(_qt_t("QT_VERSION_PICKER_TITLE", "{title} - versions").format(title=proj.get("name") or proj.get("id") or "?"))
-            dlg.resize(620, 400)
-            vlay = QtWidgets.QVBoxLayout(dlg)
-            vlay.addWidget(_qt_label(str(proj.get("name") or proj.get("id") or "?"), "h2"))
-            lst = QtWidgets.QListWidget()
-            for v in versions:
-                finfo = v.get("file") or {}
-                sz = _human_size(finfo.get("size")) if finfo.get("size") else ""
-                detail = "  ·  ".join(x for x in (f"MC {v.get('game') or '?'}", f"API {v.get('api') or '?'}", str(v.get("published") or ""), sz) if x)
-                it = QtWidgets.QListWidgetItem(f"{v.get('version') or '?'}\n{detail}")
-                it.setData(Qt.UserRole, v)
-                lst.addItem(it)
-            lst.setCurrentRow(0)
-            vlay.addWidget(lst, 1)
-            hb = QtWidgets.QHBoxLayout()
-            hb.addStretch(1)
-            hb.addWidget(_qt_button(_tr(self.launcher, "CONTENT_INSTALL_BTN", "Install"), dlg.accept, kind="accent"))
-            hb.addWidget(_qt_button(_tr(self.launcher, "CANCEL", "Cancel"), dlg.reject))
-            vlay.addLayout(hb)
-            if dlg.exec() != QtWidgets.QDialog.Accepted or lst.currentItem() is None:
+            def fetch():
+                return [{"name": str(v.get("version") or "?"), "version_number": f"API {v.get('api') or '?'}", "game_versions": [str(v["game"])] if v.get("game") else [],
+                         "loaders": ["horizon"], "date_published": str(v.get("published") or ""), "files": [v.get("file") or {}], "entry": v} for v in versions]
+            dlg = QtModrinthVersionDialog(self.launcher, str(proj.get("name") or proj.get("id") or "?"), fetch, parent=self)
+            if dlg.exec() != QtWidgets.QDialog.Accepted or dlg.chosen is None:
                 return
-            chosen = lst.currentItem().data(Qt.UserRole)
+            chosen = dlg.chosen["entry"]
         button.setEnabled(False)
         button.setText(_tr(self.launcher, "CONTENT_INSTALLING_BTN", "Installing..."))
 
@@ -13118,13 +13783,22 @@ class QtContentPage(QtWidgets.QWidget):
         col.addWidget(_qt_label(_qt_t("QT_DOWNLOADS_COUNT", "{count} downloads").format(count=f"{hit.get('downloads', 0):,}") + (f"  ·  {cats}" if cats else ""), "hint"))
         h.addLayout(col, 1)
         slug = hit.get("slug") or hit.get("project_id")
+        is_cf = hit.get("source") == "curseforge"
+        pid = hit.get("project_id") if is_cf else slug
         btn_col = QtWidgets.QVBoxLayout()
         install = _qt_button(_tr(self.launcher, "CONTENT_INSTALL_BTN", "Install"), None, kind="accent")
-        install.clicked.connect(lambda *_: self.install(slug, install, hit.get("title", "?")))
-        btn_col.addWidget(install)
-        btn_col.addWidget(_qt_button(_qt_t("QT_CHOOSE_VERSION", "Choose version..."), lambda: self.install(slug, install, hit.get("title", "?"), choose=True), kind="flat"))
-        ptype = hit.get("project_type") or self.content_type
-        btn_col.addWidget(_qt_button(_qt_t("QT_PAGE_BTN", "Page"), lambda: open_with_browser(f"https://modrinth.com/{ptype}/{slug}"), kind="flat"))
+        if is_cf:
+            install.clicked.connect(lambda *_: self._install_curseforge(pid, install, hit.get("title", "?")))
+            btn_col.addWidget(install)
+            btn_col.addWidget(_qt_button(_qt_t("QT_CHOOSE_VERSION", "Choose version..."), lambda: self._install_curseforge(pid, install, hit.get("title", "?"), choose=True), kind="flat"))
+            page_url = hit.get("page_url") or f"https://legacy.curseforge.com/minecraft/{CURSEFORGE_SECTIONS.get(self.content_type, 'mc-mods')}/{slug}"
+            btn_col.addWidget(_qt_button(_qt_t("QT_PAGE_BTN", "Page"), lambda u=page_url: open_with_browser(u), kind="flat"))
+        else:
+            install.clicked.connect(lambda *_: self.install(slug, install, hit.get("title", "?")))
+            btn_col.addWidget(install)
+            btn_col.addWidget(_qt_button(_qt_t("QT_CHOOSE_VERSION", "Choose version..."), lambda: self.install(slug, install, hit.get("title", "?"), choose=True), kind="flat"))
+            ptype = hit.get("project_type") or self.content_type
+            btn_col.addWidget(_qt_button(_qt_t("QT_PAGE_BTN", "Page"), lambda: open_with_browser(f"https://modrinth.com/{ptype}/{slug}"), kind="flat"))
         h.addLayout(btn_col)
         return row
 
@@ -13134,6 +13808,7 @@ class QtContentPage(QtWidgets.QWidget):
             params["game_versions"] = json.dumps([version])
         if loader:
             params["loaders"] = json.dumps([loader])
+        params["include_changelog"] = "false"
         r = _http_session.get(f"{MODRINTH_API_URL}/project/{slug}/version", params=params, timeout=25)
         r.raise_for_status()
         return r.json() or []
@@ -13160,8 +13835,8 @@ class QtContentPage(QtWidgets.QWidget):
         version = self.filter_version()
         loader = self.filter_loader()
         if choose:
-            dlg = QtModrinthVersionDialog(self.launcher, title, lambda: self._fetch_versions(slug, version, loader),
-                                          accept=(self._is_mrpack_version if is_modpack else None), parent=self)
+            dlg = QtModrinthVersionDialog(self.launcher, title, lambda: self._fetch_versions(slug, None, None),
+                                          accept=(self._is_mrpack_version if is_modpack else None), parent=self, version=version, loader=loader)
             if dlg.exec() != QtWidgets.QDialog.Accepted or dlg.chosen is None:
                 return
             self._install_version(dlg.chosen, instance, button, title)
@@ -13193,13 +13868,59 @@ class QtContentPage(QtWidgets.QWidget):
             self.status.setText(_tr(self.launcher, "CONTENT_INSTALL_FAILED", "Install failed: {error}").format(error=err))
         _qt_run_bg(work, done, fail)
 
+    def _install_curseforge(self, project_id, button, title, choose=False):
+        is_modpack = self.content_type == "modpack"
+        instance = None if is_modpack else self.target_instance()
+        if not is_modpack:
+            if instance is None:
+                messagebox.showwarning(_tr(self.launcher, "CONTENT_TAB", "Content"), _tr(self.launcher, "CONTENT_NEED_PROFILE", "Create or select an instance first."))
+                return
+            if self.content_type == "mod" and self._is_vanilla(instance):
+                messagebox.showwarning(_tr(self.launcher, "CONTENT_TAB", "Content"), _tr(self.launcher, "CONTENT_VANILLA_NO_MODS", "Vanilla instances cannot load mods."))
+                return
+        version = self.filter_version()
+        loader = self.filter_loader()
+        if choose:
+            dlg = QtModrinthVersionDialog(self.launcher, title, lambda: curseforge_files(project_id), parent=self, version=version, loader=loader)
+            if dlg.exec() != QtWidgets.QDialog.Accepted or dlg.chosen is None:
+                return
+            self._install_version(dlg.chosen, instance, button, title)
+            return
+        button.setEnabled(False)
+        button.setText(_tr(self.launcher, "CONTENT_INSTALLING_BTN", "Installing..."))
+
+        def work():
+            versions = curseforge_files(project_id, version=version, loader=loader)
+            return pick_modrinth_version(versions)
+
+        def done(chosen):
+            if chosen is None:
+                button.setEnabled(True)
+                button.setText(_tr(self.launcher, "CONTENT_NOT_COMPATIBLE_BTN", "Not compatible"))
+                target = (version or _qt_t("QT_FILTER_ANY", "Any")) + (f" ({loader})" if loader else "")
+                self.status.setText(_tr(self.launcher, "CONTENT_NOT_COMPATIBLE_MSG", "{title} has no version for {target}.").format(title=title, target=target))
+                return
+            self._install_version(chosen, instance, button, title)
+
+        def fail(err):
+            button.setEnabled(True)
+            button.setText(_tr(self.launcher, "CONTENT_FAILED_BTN", "Failed"))
+            self.status.setText(_tr(self.launcher, "CONTENT_INSTALL_FAILED", "Install failed: {error}").format(error=err))
+        _qt_run_bg(work, done, fail)
+
+    def _mark_installed(self, button):
+        button.setText(_tr(self.launcher, "CONTENT_INSTALLED_BTN", _qt_t("QT_INSTALLED", "Installed")))
+
+    def _report(self, text):
+        self.status.setText(text)
+
     def _install_version(self, chosen, instance, button, title):
         if self.content_type == "modpack":
             self._install_modpack_version(chosen, button, title)
             return
         file_info = self._primary_file(chosen)
         if not file_info:
-            self.status.setText(_tr(self.launcher, "CONTENT_INSTALL_FAILED", "Install failed: {error}").format(error="no file"))
+            self._report(_tr(self.launcher, "CONTENT_INSTALL_FAILED", "Install failed: {error}").format(error="no file"))
             return
         dest_dir = {"mod": instance.mods_dir, "resourcepack": instance.resourcepacks_dir, "shader": instance.shaderpacks_dir}.get(self.content_type, instance.minecraft_dir / "datapacks")
         button.setEnabled(False)
@@ -13208,7 +13929,8 @@ class QtContentPage(QtWidgets.QWidget):
         def work():
             dest_dir.mkdir(parents=True, exist_ok=True)
             dest_path = Path(dest_dir) / file_info["filename"]
-            with _http_session.get(file_info["url"], stream=True, timeout=60) as dl:
+            hdrs = _CF_HEADERS if file_info.get("curseforge") else None
+            with _http_session.get(file_info["url"], headers=hdrs, stream=True, timeout=60) as dl:
                 dl.raise_for_status()
                 with open(dest_path, "wb") as out:
                     for chunk in dl.iter_content(chunk_size=1024 * 128):
@@ -13220,36 +13942,38 @@ class QtContentPage(QtWidgets.QWidget):
             return dest_path
 
         def done(dest_path):
-            button.setText(_tr(self.launcher, "CONTENT_INSTALLED_BTN", _qt_t("QT_INSTALLED", "Installed")))
-            self.status.setText(_tr(self.launcher, "CONTENT_INSTALLED_STATUS", "Installed {name}").format(name=dest_path.name))
+            self._mark_installed(button)
+            self._report(_tr(self.launcher, "CONTENT_INSTALLED_STATUS", "Installed {name}").format(name=dest_path.name))
 
         def fail(err):
             button.setEnabled(True)
             button.setText(_tr(self.launcher, "CONTENT_FAILED_BTN", "Failed"))
-            self.status.setText(_tr(self.launcher, "CONTENT_INSTALL_FAILED", "Install failed: {error}").format(error=err))
+            self._report(_tr(self.launcher, "CONTENT_INSTALL_FAILED", "Install failed: {error}").format(error=err))
         _qt_run_bg(work, done, fail)
 
     def _install_modpack_version(self, chosen, button, title):
         file_info = self._primary_file(chosen)
-        if not file_info or not self._is_mrpack_version(chosen):
+        is_mrpack = self._is_mrpack_version(chosen)
+        if not file_info or not (is_mrpack or file_info.get("curseforge")):
             button.setEnabled(True)
             button.setText(_tr(self.launcher, "CONTENT_NOT_COMPATIBLE_BTN", "Not compatible"))
-            self.status.setText(_tr(self.launcher, "CONTENT_NO_MRPACK", "{title} has no .mrpack file.").format(title=title))
+            self._report(_tr(self.launcher, "CONTENT_NO_MRPACK", "{title} has no .mrpack file.").format(title=title))
             return
         button.setEnabled(False)
         button.setText(_tr(self.launcher, "CONTENT_INSTALLING_BTN", "Installing..."))
 
         def work():
-            _qt_later(lambda: self.status.setText(_tr(self.launcher, "CONTENT_DOWNLOADING", "Downloading {title}...").format(title=title)))
+            _qt_later(lambda: self._report(_tr(self.launcher, "CONTENT_DOWNLOADING", "Downloading {title}...").format(title=title)))
             dest_path = Path(tempfile.gettempdir()) / file_info["filename"]
-            with _http_session.get(file_info["url"], stream=True, timeout=120) as dl:
+            hdrs = _CF_HEADERS if file_info.get("curseforge") else None
+            with _http_session.get(file_info["url"], headers=hdrs, stream=True, timeout=120) as dl:
                 dl.raise_for_status()
                 with open(dest_path, "wb") as out:
                     for chunk in dl.iter_content(chunk_size=1024 * 128):
                         if chunk:
                             out.write(chunk)
-            _qt_later(lambda: self.status.setText(_tr(self.launcher, "CONTENT_INSTALLING_STATUS", "Installing {title}...").format(title=title)))
-            result = import_modpack(str(dest_path), self.launcher)
+            _qt_later(lambda: self._report(_tr(self.launcher, "CONTENT_INSTALLING_STATUS", "Installing {title}...").format(title=title)))
+            result = (import_modpack if is_mrpack else import_curseforge_pack)(str(dest_path), self.launcher)
             with contextlib.suppress(Exception):
                 dest_path.unlink()
             return result
@@ -13258,8 +13982,8 @@ class QtContentPage(QtWidgets.QWidget):
             success, message, profile_name = result
             self.launcher.set_status(_qt_t("QT_READY", "Ready"))
             if success:
-                button.setText(_tr(self.launcher, "CONTENT_INSTALLED_BTN", _qt_t("QT_INSTALLED", "Installed")))
-                self.status.setText(_tr(self.launcher, "CONTENT_INSTALLED_STATUS", "Installed {name}").format(name=profile_name))
+                self._mark_installed(button)
+                self._report(_tr(self.launcher, "CONTENT_INSTALLED_STATUS", "Installed {name}").format(name=profile_name))
                 self.launcher.refresh_instance_display()
                 self.launcher.instances_page.refresh(force=True)
                 messagebox.showinfo(_tr(self.launcher, "CONTENT_TAB", "Content"), _tr(self.launcher, "CONTENT_MODPACK_DONE", "Imported as '{profile}'.\n{message}").format(profile=profile_name, message=message))
@@ -13271,19 +13995,143 @@ class QtContentPage(QtWidgets.QWidget):
         def fail(err):
             button.setEnabled(True)
             button.setText(_tr(self.launcher, "CONTENT_FAILED_BTN", "Failed"))
-            self.status.setText(_tr(self.launcher, "CONTENT_INSTALL_FAILED", "Install failed: {error}").format(error=err))
+            self._report(_tr(self.launcher, "CONTENT_INSTALL_FAILED", "Install failed: {error}").format(error=err))
         _qt_run_bg(work, done, fail)
+
+CURSEFORGE_FILES_API = "https://www.curseforge.com/api/v1/mods"
+CURSEFORGE_API_BASE = "https://api.curse.tools/v1/cf"
+CURSEFORGE_OFFICIAL_API = "https://api.curseforge.com/v1"
+CURSEFORGE_CLASS_IDS = {"mod": 6, "modpack": 4471, "resourcepack": 12, "shader": 6552, "datapack": 6945}
+CURSEFORGE_SECTIONS = {"mod": "mc-mods", "modpack": "modpacks", "resourcepack": "texture-packs", "shader": "shaders", "datapack": "data-packs"}
+CURSEFORGE_LOADER_TYPES = {"forge": 1, "fabric": 4, "quilt": 5, "neoforge": 6}
+CURSEFORGE_SORT_FIELDS = {"relevance": 2, "downloads": 6, "follows": 2, "newest": 11, "updated": 3}
+_CF_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+_CF_HEADERS = {
+    "User-Agent": _CF_USER_AGENT,
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://legacy.curseforge.com/",
+}
+
+def _cf_api_get(path, params=None, timeout=25):
+    api_key = os.environ.get("CURSEFORGE_API_KEY", "").strip()
+    if api_key:
+        headers = {**_CF_HEADERS, "x-api-key": api_key}
+        r = _http_session.get(f"{CURSEFORGE_OFFICIAL_API}{path}", params=params, headers=headers, timeout=timeout)
+    else:
+        r = _http_session.get(f"{CURSEFORGE_API_BASE}{path}", params=params, headers=_CF_HEADERS, timeout=timeout)
+    r.raise_for_status()
+    return r.json()
+
+def _cf_parse_file(project_id, f):
+    tags = [str(t) for t in (f.get("gameVersions") or [])]
+    dl_url = str(f.get("downloadUrl") or "").strip() or f"{CURSEFORGE_FILES_API}/{int(project_id)}/files/{int(f['id'])}/download"
+    return {
+        "name": str(f.get("displayName") or f.get("fileName") or "?"),
+        "game_versions": [t for t in tags if t[:1].isdigit()],
+        "loaders": [t.lower() for t in tags if t.lower() in QtContentPage.LOADERS],
+        "version_type": {1: "release", 2: "beta", 3: "alpha"}.get(f.get("releaseType"), "release"),
+        "date_published": str(f.get("fileDate") or f.get("dateCreated") or ""),
+        "files": [{"primary": True, "curseforge": True, "filename": os.path.basename(str(f.get("fileName") or f"{f['id']}.jar")), "size": f.get("fileLength"),
+                   "url": dl_url}],
+    }
+
+def curseforge_search(content_type, query="", version=None, loader=None, category_id=None, sort="relevance", offset=0, page_size=20):
+    params = {
+        "gameId": 432,
+        "classId": CURSEFORGE_CLASS_IDS.get(content_type, 6),
+        "sortField": CURSEFORGE_SORT_FIELDS.get(sort, 2),
+        "sortOrder": "desc",
+        "index": offset,
+        "pageSize": page_size,
+    }
+    if query:
+        params["searchFilter"] = query
+    if version:
+        params["gameVersion"] = version
+    if loader and loader in CURSEFORGE_LOADER_TYPES:
+        params["modLoaderType"] = CURSEFORGE_LOADER_TYPES[loader]
+    if category_id and str(category_id).isdigit():
+        params["categoryId"] = int(category_id)
+    payload = _cf_api_get("/mods/search", params=params, timeout=25)
+    section = CURSEFORGE_SECTIONS.get(content_type, "mc-mods")
+    hits = []
+    for m in (payload.get("data") or []):
+        logo = m.get("logo") or {}
+        slug = str(m.get("slug") or "")
+        authors = ", ".join(str(a.get("name")) for a in (m.get("authors") or []) if a.get("name"))
+        cats = [str(c.get("name")) for c in (m.get("categories") or []) if c.get("name")]
+        hits.append({
+            "source": "curseforge",
+            "project_id": int(m["id"]),
+            "slug": slug,
+            "title": str(m.get("name") or slug or "?"),
+            "author": authors,
+            "description": str(m.get("summary") or ""),
+            "downloads": int(m.get("downloadCount") or 0),
+            "categories": cats,
+            "icon_url": str(logo.get("thumbnailUrl") or logo.get("url") or ""),
+            "project_type": content_type,
+            "page_url": f"https://legacy.curseforge.com/minecraft/{section}/{slug}" if slug else f"https://legacy.curseforge.com/minecraft/{section}",
+        })
+    total = min(int((payload.get("pagination") or {}).get("totalCount") or 0), 10000)
+    return hits, total
+
+def curseforge_files(project_id, version=None, loader=None):
+    base_params = {"pageSize": 50}
+    if version:
+        base_params["gameVersion"] = version
+    if loader and loader in CURSEFORGE_LOADER_TYPES:
+        base_params["modLoaderType"] = CURSEFORGE_LOADER_TYPES[loader]
+
+    def get_page(page):
+        params = {**base_params, "index": page * 50}
+        try:
+            return _cf_api_get(f"/mods/{int(project_id)}/files", params=params, timeout=25)
+        except Exception:
+            r = _http_session.get(f"{CURSEFORGE_FILES_API}/{int(project_id)}/files", params={"pageIndex": page, "pageSize": 50}, headers=_CF_HEADERS, timeout=25)
+            r.raise_for_status()
+            return r.json()
+
+    first = get_page(0)
+    files = first.get("data") or []
+    out = [_cf_parse_file(project_id, f) for f in files]
+    total = int((first.get("pagination") or {}).get("totalCount") or 0)
+    pages = min(20, (total + 49) // 50)
+    if pages > 1 and files:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for payload in pool.map(get_page, range(1, pages)):
+                for f in (payload.get("data") or []):
+                    out.append(_cf_parse_file(project_id, f))
+    if version:
+        out = [v for v in out if version in (v.get("game_versions") or [])]
+    if loader:
+        out = [v for v in out if loader in (v.get("loaders") or [])]
+    return out
 
 
 class QtModrinthVersionDialog(QtWidgets.QDialog):
-    def __init__(self, launcher, title, fetch, accept=None, parent=None):
+    def __init__(self, launcher, title, fetch, accept=None, parent=None, version=None, loader=None):
         super().__init__(parent or launcher)
         self.launcher = launcher
         self.chosen = None
+        self.versions = []
+        self._wanted = (version, loader)
         self.setWindowTitle(_qt_t("QT_VERSION_PICKER_TITLE", "{title} - versions").format(title=title))
-        self.resize(720, 480)
+        self.resize(720, 520)
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(_qt_label(title, "h2"))
+        row = QtWidgets.QHBoxLayout()
+        self.version_combo = QtWidgets.QComboBox()
+        self.loader_combo = QtWidgets.QComboBox()
+        for text, combo in ((_qt_t("QT_FILTER_VERSION", "Game version"), self.version_combo), (_qt_t("QT_FILTER_LOADER", "Loader"), self.loader_combo)):
+            combo.setMinimumWidth(150)
+            combo.setEnabled(False)
+            combo.currentIndexChanged.connect(lambda *_: self._refill())
+            row.addWidget(_qt_label(text + ":", "muted"))
+            row.addWidget(combo)
+        row.addStretch(1)
+        lay.addLayout(row)
         self.status = _qt_label(_qt_t("QT_VERSION_PICKER_LOADING", "Loading versions..."), "muted", wrap=True)
         lay.addWidget(self.status)
         self.list = QtWidgets.QListWidget()
@@ -13297,30 +14145,56 @@ class QtModrinthVersionDialog(QtWidgets.QDialog):
         btns.addWidget(self.install_btn)
         btns.addWidget(_qt_button(_tr(launcher, "CANCEL", "Cancel"), self.reject))
         lay.addLayout(btns)
-        self.versions = []
 
         def work():
             versions = fetch()
             if accept:
                 versions = [v for v in versions if accept(v)]
-            recommended = pick_modrinth_version(versions)
-            ordered = sorted(versions, key=lambda v: v.get("date_published") or "", reverse=True)
-            return ordered, recommended
-        _qt_run_bg(work, self._loaded, lambda e: self.status.setText(_qt_t("QT_SEARCH_FAILED", "Search failed: {error}").format(error=e)))
+            return sorted(versions, key=lambda v: v.get("date_published") or "", reverse=True)
 
-    def _loaded(self, result):
-        ordered, recommended = result
-        self.versions = ordered
-        if not ordered:
+        def done(versions):
+            with contextlib.suppress(RuntimeError):
+                self._loaded(versions)
+
+        def fail(e):
+            with contextlib.suppress(RuntimeError):
+                self.status.setText(_qt_t("QT_SEARCH_FAILED", "Search failed: {error}").format(error=e))
+        _qt_run_bg(work, done, fail)
+
+    def _loaded(self, versions):
+        self.versions = versions
+        games = {g for v in versions for g in (v.get("game_versions") or [])}
+        loaders = {l for v in versions for l in (v.get("loaders") or [])}
+        games = sorted(games, key=lambda g: (bool(re.fullmatch(r"[\d.]+", g)), _mc_version_tuple(g) if re.match(r"\d+\.\d", g) else (0,), g), reverse=True)
+        for combo, values, wanted, is_loader in ((self.version_combo, games, self._wanted[0], False), (self.loader_combo, sorted(loaders), self._wanted[1], True)):
+            if wanted and wanted not in values:
+                values.insert(0, wanted)
+            combo.blockSignals(True)
+            combo.addItem(_qt_t("QT_FILTER_ANY", "Any"), "")
+            for value in values:
+                label = ("NeoForge" if value == "neoforge" else value.capitalize()) if is_loader else value
+                combo.addItem(label, value)
+            combo.setCurrentIndex(max(0, combo.findData(wanted or "")))
+            combo.setEnabled(True)
+            combo.blockSignals(False)
+        self._refill()
+
+    def _refill(self):
+        game = self.version_combo.currentData()
+        loader = self.loader_combo.currentData()
+        shown = [v for v in self.versions if (not game or game in (v.get("game_versions") or [])) and (not loader or loader in (v.get("loaders") or []))]
+        self.list.clear()
+        self.install_btn.setEnabled(bool(shown))
+        if not shown:
             self.status.setText(_qt_t("QT_VERSION_PICKER_EMPTY", "No versions match the current filters."))
             return
-        self.status.setText(_qt_t("QT_VERSION_PICKER_COUNT", "{count} versions - newest first").format(count=len(ordered)))
-        rec_id = (recommended or {}).get("id")
-        for v in ordered:
+        self.status.setText(_qt_t("QT_VERSION_PICKER_COUNT", "{count} versions - newest first").format(count=len(shown)))
+        recommended = pick_modrinth_version(shown)
+        for v in shown:
             name = v.get("name") or v.get("version_number") or "?"
             number = v.get("version_number") or ""
             head = name if not number or number in name else f"{name}  ({number})"
-            if v.get("id") == rec_id:
+            if v is recommended:
                 head += "  ·  " + _qt_t("QT_VERSION_RECOMMENDED", "Recommended")
             gv = ", ".join(v.get("game_versions") or [])
             if len(gv) > 60:
@@ -13328,16 +14202,12 @@ class QtModrinthVersionDialog(QtWidgets.QDialog):
             loaders = ", ".join(v.get("loaders") or [])
             date = (v.get("date_published") or "")[:10]
             channel = (v.get("version_type") or "release").lower()
-            size = self._size(v)
-            detail = "  ·  ".join(x for x in (gv, loaders, channel, date, size) if x)
+            detail = "  ·  ".join(x for x in (gv, loaders, channel, date, self._size(v)) if x)
             item = QtWidgets.QListWidgetItem(f"{head}\n{detail}")
             item.setData(Qt.UserRole, v)
             self.list.addItem(item)
-            if v.get("id") == rec_id:
+            if v is recommended:
                 self.list.setCurrentItem(item)
-        if self.list.currentItem() is None:
-            self.list.setCurrentRow(0)
-        self.install_btn.setEnabled(True)
 
     @staticmethod
     def _size(version):
@@ -13351,7 +14221,6 @@ class QtModrinthVersionDialog(QtWidgets.QDialog):
             return
         self.chosen = item.data(Qt.UserRole)
         self.accept()
-
 
 class QtSkinPreview(QtWidgets.QLabel):
     def __init__(self, parent=None):
@@ -13399,7 +14268,6 @@ class QtSkinPreview(QtWidgets.QLabel):
         self.state["pitch"] = max(-60.0, min(60.0, self.state["pitch"] + (pos.y() - self._last.y()) * 0.4))
         self._last = pos
         self.render()
-
 
 class QtSettingsPage(QtWidgets.QWidget):
     def __init__(self, launcher, parent=None):
@@ -13509,7 +14377,7 @@ class QtSettingsPage(QtWidgets.QWidget):
         lay.addWidget(card)
         lay.addStretch(1)
         return _qt_scroll(page)
-
+    
         # account page
     def _build_accounts(self):
         page, lay = self._page()
@@ -13573,7 +14441,6 @@ class QtSettingsPage(QtWidgets.QWidget):
             return
         acc = self._accounts[row]
         self.skin_caption.setText(acc.get("username", ""))
-
         self.cape_combo.hide()
         self.skin_upload_btn.setVisible(acc.get("type") == "microsoft")
         self._skin_slim = False
@@ -13682,21 +14549,6 @@ class QtSettingsPage(QtWidgets.QWidget):
             lambda: L.set_horizon_support(bool(L.horizon_rust_support.get())),
         )
         hcard.add(self.horizon_toggle_row)
-        self.horizon_details_box = QtWidgets.QWidget()
-        hdl = QtWidgets.QVBoxLayout(self.horizon_details_box)
-        hdl.setContentsMargins(0, 6, 0, 0)
-        hdl.setSpacing(6)
-        self.horizon_builds_lbl = _qt_label("", "muted", wrap=True)
-        hdl.addWidget(self.horizon_builds_lbl)
-        hrow = QtWidgets.QHBoxLayout()
-        hrow.addWidget(_qt_button(_qt_t("QT_HORIZON_INSTALL_LATEST", "Install / Update Latest"), lambda: self._adv_install_horizon_build("latest"), kind="accent", icon="update", launcher=L))
-        hrow.addWidget(_qt_button(_qt_t("QT_HORIZON_INSTALL_NIGHTLY", "Install / Update Nightly"), lambda: self._adv_install_horizon_build("nightly"), icon="update", launcher=L))
-        hrow.addWidget(_qt_button(_qt_t("QT_HORIZON_OPEN_DIR", "Open Horizon folder"), lambda: (get_horizon_manager().root_dir.mkdir(parents=True, exist_ok=True), open_path_native(get_horizon_manager().root_dir)), icon="folder", launcher=L))
-        hrow.addStretch(1)
-        hdl.addLayout(hrow)
-        self.horizon_details_box.setVisible(bool(L.horizon_rust_support.get()))
-        hcard.add(self.horizon_details_box)
-        self._refresh_horizon_adv_status()
         lay.addWidget(hcard)
         card = _Card(_tr(L, "SETTINGS_CARD_DISCORD", "Discord"))
         card.add(_ToggleRow(_tr(L, "SETTINGS_DISCORD_ENABLE", "Discord Rich Presence"), _tr(L, "SETTINGS_DISCORD_DESC", "Show what you play on Discord."), L.discord_rpc_enabled, lambda: _save_and_apply(L, lambda: _toggle_discord_rpc(L))))
@@ -13743,7 +14595,7 @@ class QtSettingsPage(QtWidgets.QWidget):
                 return f"Java {m}  ⚠  {ver_txt}(CVE-2026-114938)  {p}"
             return f"Java {m}  ✓  {ver_txt}{p}"
 
-        for major in (8, 17, 21, 25):
+        for major in JAVA_MAJORS:
             row = QtWidgets.QHBoxLayout()
             path = find_java_executable(major)
             lbl = _qt_label(_java_row_text(major, path), "accent" if path else "muted")
@@ -13763,6 +14615,19 @@ class QtSettingsPage(QtWidgets.QWidget):
                 return on_install
             row.addWidget(_qt_button(_qt_t("QT_INSTALL_UPDATE", "Install / Update"), make_install(major, lbl)))
             card.add_layout(row)
+        self.rust_row = QtWidgets.QWidget()
+        row = QtWidgets.QHBoxLayout(self.rust_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        version = rust_version()
+        rust_lbl = _qt_label(f"Rust  OK  {version}" if version else f"Rust  -  {not_found}", "accent" if version else "muted")
+        row.addWidget(rust_lbl, 1)
+
+        def install_rust():
+            rust_lbl.setText(f"Rust  …  {_qt_t('QT_WORKING', 'working')}")
+            _install_rust(lambda msg: _qt_later(lambda: rust_lbl.setText(f"Rust  -  {msg}")), lambda ok, msg: _qt_later(lambda: rust_lbl.setText(f"Rust  {'✓' if ok else '✗'}  {msg}")))
+        row.addWidget(_qt_button(_qt_t("QT_INSTALL_UPDATE", "Install / Update"), install_rust))
+        self.rust_row.setVisible(bool(L.horizon_rust_support.get()))
+        card.add(self.rust_row)
         lay.addWidget(card)
         card = _Card(_qt_t("QT_LAUNCHER_NETWORK", "Launcher network"))
         proxy = QtWidgets.QLineEdit(str(_adv_get("proxy_url", "") or ""))
@@ -13807,44 +14672,13 @@ class QtSettingsPage(QtWidgets.QWidget):
         editor.editingFinished.connect(lambda: _adv_set("custom_editor", editor.text().strip()))
         card.add(_qt_form_row(_qt_t("QT_EDITOR_OVERRIDE", "Text editor command override (empty = system default)"), editor, _qt_t("QT_EDITOR_OVERRIDE_HINT", "Used for opening logs and config files. Example: kate   or   code --wait")))
         
-        if platform.system() == "Linux":
+        if _is_unix_desktop():
             picker_var = _Var(bool(_adv_get("native_file_picker", True)))
             detected = _native_picker_tool() or _qt_t("QT_PICKER_NONE", "none, the Qt dialog is used")
             card.add(_ToggleRow(_qt_t("QT_NATIVE_PICKER", "Use the desktop's file picker"), _qt_t("QT_NATIVE_PICKER_DESC", "kdialog on Plasma, zenity elsewhere. Detected: {tool}").format(tool=detected), picker_var, lambda: _adv_set("native_file_picker", bool(picker_var.get()))))
         lay.addWidget(card)
         lay.addStretch(1)
         return _qt_scroll(page)
-
-    # refresher
-    def _refresh_horizon_adv_status(self):
-        if not hasattr(self, "horizon_builds_lbl"):
-            return
-        builds = get_horizon_manager().list_installed_builds()
-        if builds:
-            self.horizon_builds_lbl.setText(_qt_t("QT_HORIZON_INSTALLED_BUILDS", "Installed Horizon builds: {builds}").format(builds=", ".join(builds)))
-        else:
-            self.horizon_builds_lbl.setText(_qt_t("QT_HORIZON_NO_BUILDS", "No Horizon builds installed yet. Install Latest or Nightly here, or create a Horizon instance."))
-    # install
-    def _adv_install_horizon_build(self, requested_tag="latest"):
-        self.horizon_builds_lbl.setText(_qt_t("QT_HORIZON_DOWNLOADING", "Downloading Horizon {tag}...").format(tag=requested_tag))
-
-        def work():
-            hm = get_horizon_manager()
-            tag = hm.default_build_tag(force=True) if requested_tag == "latest" else requested_tag
-            hm.install_build(tag, log_fn=self.launcher._safe_append_log, progress_fn=self.launcher._submit_progress_update)
-            return tag
-
-        def done(tag):
-            self.launcher._submit_progress_update(0, _qt_t("QT_READY", "Ready"))
-            self._refresh_horizon_adv_status()
-            messagebox.showinfo(_qt_t("QT_HORIZON_CARD", "Horizon (Rust)"), _qt_t("QT_HORIZON_INSTALL_DONE", "Installed Horizon build: {tag}").format(tag=tag))
-
-        def fail(err):
-            self.launcher._submit_progress_update(0, _qt_t("QT_READY", "Ready"))
-            self._refresh_horizon_adv_status()
-            messagebox.showerror(_qt_t("QT_HORIZON_CARD", "Horizon (Rust)"), str(err))
-
-        _qt_run_bg(work, done, fail)
 
     def _refresh_plugins(self):
         self.plugin_list.clear()
@@ -13859,11 +14693,11 @@ class QtSettingsPage(QtWidgets.QWidget):
 
     def _show_debug_info(self):
         L = self.launcher
-        lines = ["=== SYSTEM INFO ===", f"Platform: {platform.platform()}", f"Python: {sys.version}", f"Qt: {QtCore.qVersion()} (PySide6)", f"Desktop: {os.environ.get('XDG_CURRENT_DESKTOP', '?')} / {os.environ.get('XDG_SESSION_TYPE', '?')}", f"Theme: {L.theme.name}", f"Locale: {L.current_locale}", f"Debug mode: {'ON' if L.debug_mode_enabled.get() else 'OFF'}"]
+        lines = ["=== SYSTEM INFO ===", f"Platform: {platform.platform()}", f"Architecture: {_platform_summary()} (machine={platform.machine()})", f"Python: {sys.version}", f"Qt: {QtCore.qVersion()} (PySide6)", f"Desktop: {os.environ.get('XDG_CURRENT_DESKTOP', '?')} / {os.environ.get('XDG_SESSION_TYPE', '?')}", f"Theme: {L.theme.name}", f"Locale: {L.current_locale}", f"Debug mode: {'ON' if L.debug_mode_enabled.get() else 'OFF'}"]
         if getattr(L, "_current_log_file", None):
             lines.append(f"Log file: {L._current_log_file}")
         lines.append(f"Instances: {len(L.instance_manager.instances)}")
-        lines.append(f"Java: " + ", ".join(f"{m}={find_java_executable(m) or '-'}" for m in (8, 17, 21, 25)))
+        lines.append(f"Java: " + ", ".join(f"{m}={find_java_executable(m) or '-'}" for m in JAVA_MAJORS))
         dlg = QtWidgets.QDialog(self)
         dlg.setWindowTitle(_qt_t("QT_DEBUG_INFO", "Debug info"))
         dlg.resize(700, 420)
@@ -13893,16 +14727,13 @@ class QtSettingsPage(QtWidgets.QWidget):
         logo.mousePressEvent = lambda e: L.toggle_music()
         row.addWidget(logo, 0, Qt.AlignTop)
         col = QtWidgets.QVBoxLayout()
-        
         col.addWidget(_qt_label("OrangLauncher", "h1"))
         col.addWidget(_qt_label(_qt_t("QT_VERSION", "Version") + f": {CURRENT_VERSION}  ·  PySide6 {QtCore.qVersion()}", "muted"))
         col.addWidget(_qt_label(_tr(L, "SETTINGS_ABOUT_AUTHOR", "by Orang Studio"), "muted"))
         col.addWidget(_qt_label(_tr(L, "SETTINGS_ABOUT_DESC", "A modular, open source Minecraft launcher."), "hint", wrap=True))
-        
         row.addLayout(col, 1)
         card.add_layout(row)
         btns = QtWidgets.QHBoxLayout()
-        
         btns.addWidget(_qt_button(_tr(L, "SETTINGS_ABOUT_CHECK_UPDATES", _qt_t("QT_CHECK_UPDATES", "Check for updates")), L.check_updates, kind="accent", icon="update", launcher=L))
         btns.addWidget(_qt_button(_tr(L, "SETTINGS_ABOUT_GITHUB", "GitHub"), lambda: open_with_browser("https://github.com/Orang-Studio/OrangLaunch"), icon="github", launcher=L))
         btns.addWidget(_qt_button(_qt_t("QT_LICENSE", "License"), lambda: open_with_browser("https://github.com/Orang-Studio/OrangLaunch?tab=GPL-3.0-1-ov-file"), kind="flat"))
@@ -14118,8 +14949,9 @@ class QtWelcomeWizard(QtWidgets.QDialog):
         self.p_loader_version.setEnabled(False)
         form.addRow(_qt_t("QT_LOADER_VERSION", "Loader version"), self.p_loader_version)
         self.p_ram = QtWidgets.QSpinBox()
-        self.p_ram.setRange(1, max(2, (_get_system_ram_mb() - 1024) // 1024))
-        self.p_ram.setValue(min(4, self.p_ram.maximum()))
+        _p_max_gb = 1 if _is_32bit_arch() else max(2, (_get_system_ram_mb() - 1024) // 1024)
+        self.p_ram.setRange(1, _p_max_gb)
+        self.p_ram.setValue(min(1 if _is_32bit_arch() else 4, self.p_ram.maximum()))
         self.p_ram.setSuffix(" GB")
         form.addRow(_qt_t("QT_RAM", "RAM"), self.p_ram)
         box = QtWidgets.QWidget()
@@ -14321,17 +15153,15 @@ class LauncherCore:
                             self._restore_ui()
                         ))
                     return
+            if not custom_client:
+                resolved_tag = hm.ensure_build(build_tag, log_fn=self._safe_append_log, progress_fn=lambda p, m: self._submit_progress_update(int(p * 0.4), m))
+                if resolved_tag != build_tag or current_instance.loader_version != resolved_tag:
+                    build_tag = resolved_tag
+                    current_instance.loader_version = resolved_tag
+                    self.instance_manager.save_instances()
             client_exe = hm.client_executable(build_tag, custom_client)
             if client_exe is None:
-                self._safe_append_log(f"[Horizon] Build '{build_tag}' not installed, downloading...")
-                dest_dir = hm.install_build(build_tag, log_fn=self._safe_append_log, progress_fn=lambda p, m: self._submit_progress_update(int(p * 0.4), m))
-                build_tag = dest_dir.name
-                if current_instance.loader_version != build_tag:
-                    current_instance.loader_version = build_tag
-                    self.instance_manager.save_instances()
-                client_exe = hm.client_executable(build_tag, custom_client)
-                if client_exe is None:
-                    raise RuntimeError(f"Could not find horizon-client after installing '{build_tag}'")
+                raise RuntimeError(f"Could not find horizon-client after installing '{build_tag}'")
             if self.cancel_requested:
                 return
             client_api = hm.probe_launch_api(client_exe)
@@ -14404,9 +15234,14 @@ class LauncherCore:
                 if "--name" in supported_opts and username:
                     cmd.extend(["--name", username])
                 self._safe_append_log("[Horizon] Note: offline account selected; online-mode servers require a Microsoft account that owns Minecraft: Java Edition.")
+            cmd = _apply_horizon_brand_args(cmd, supported_opts, "OrangLauncher")
             launch_env = build_launch_env(current_instance, self)
+            launch_env["PATH"] = launch_env.get("PATH", "") + os.pathsep + str(Path.home() / ".cargo" / "bin")
             if "--home" not in supported_opts:
                 launch_env["HORIZON_HOME"] = str(game_dir)
+            launch_env.setdefault("HORIZON_LAUNCHER_NAME", "OrangLauncher")
+            launch_env.setdefault("HORIZON_LAUNCHER_VERSION", CURRENT_VERSION)
+            launch_env.setdefault("HORIZON_VERSION_TYPE", "OrangLauncher")
             hook_env = dict(launch_env)
             hook_env.update(instance_command_vars(current_instance, str(client_exe), current_instance.version))
             if current_instance.opt("pre_launch_cmd"):
@@ -14419,7 +15254,7 @@ class LauncherCore:
             self._safe_append_log(f"[Horizon] Starting {client_exe.name}...")
             self.after(0, self._on_mc_started)
             launch_start = time.time()
-            self.mc_process = subprocess.Popen(
+            proc = self.mc_process = subprocess.Popen(
                 cmd,
                 cwd=str(game_dir),
                 stdin=subprocess.PIPE if session_payload is not None else None,
@@ -14429,10 +15264,10 @@ class LauncherCore:
                 bufsize=1,
                 env=launch_env,
             )
-            if session_payload is not None and self.mc_process.stdin is not None:
+            if session_payload is not None and proc.stdin is not None:
                 try:
-                    self.mc_process.stdin.write(session_payload)
-                    self.mc_process.stdin.close()
+                    proc.stdin.write(session_payload)
+                    proc.stdin.close()
                 except Exception as e:
                     self._safe_append_log(f"[Horizon] Failed writing session to stdin: {e}")
             try:
@@ -14445,16 +15280,16 @@ class LauncherCore:
                     with contextlib.suppress(Exception):
                         game_log.write(f"# Horizon {current_instance.version} ({build_tag}) in {game_dir}\n")
                     self._safe_append_log(f"[Horizon] Game output is saved to {game_log_path}")
-                for line in self.mc_process.stdout:
+                for line in proc.stdout:
                     if self.cancel_requested:
-                        self.mc_process.terminate()
+                        proc.terminate()
                         break
                     self._safe_append_log(line.rstrip())
                     if game_log is not None:
                         with contextlib.suppress(Exception):
                             game_log.write(line)
-                self.mc_process.wait()
-                exit_code = self.mc_process.returncode
+                proc.wait()
+                exit_code = proc.returncode
                 if game_log is not None:
                     with contextlib.suppress(Exception):
                         game_log.write(f"# exit code {exit_code}\n")
@@ -14474,14 +15309,14 @@ class LauncherCore:
                     self.instance_manager.save_instances()
             self._safe_append_log(f"[Horizon] Exited with code {exit_code}")
             self._apply_sharing_for_instance(current_instance)
-            if exit_code != 0:
+            if exit_code != 0 and not self.cancel_requested:
                 self.after(0, lambda: self._check_crash_report(str(game_dir), exit_code))
         except Exception as e:
             self._safe_append_log(f"[ERROR] Horizon launch failed: {e}")
             self._safe_append_log(traceback.format_exc())
             err_text = str(e)
             with contextlib.suppress(RuntimeError):
-                self.after(0, lambda m=err_text: messagebox.showerror(_qt_t("QT_HORIZON_CARD", "Horizon (Rust)"), m))
+                self.cancel_requested or self.after(0, lambda m=err_text: messagebox.showerror(_qt_t("QT_HORIZON_CARD", "Horizon (Rust)"), m))
         finally:
             if session_tmp_file is not None:
                 with contextlib.suppress(Exception):
@@ -14514,7 +15349,7 @@ class LauncherCore:
             Path(minecraft_directory).mkdir(parents=True, exist_ok=True)
             java_exe = resolve_java_for_instance(current_instance, version, log_fn=self._safe_append_log)
             self._safe_append_log(f"[Java] Using: {java_exe}")
-            jvm_args = memory_jvm_args(current_instance, ram)
+            jvm_args = memory_jvm_args(current_instance, ram, java_exe=java_exe, log_fn=self._safe_append_log)
             jvm_args += extra_jvm_args(current_instance)
             jvm_args += native_library_jvm_args(current_instance)
             options = {
@@ -14541,14 +15376,12 @@ class LauncherCore:
                 self._safe_append_log(f"[Launcher] Quick Play -> joining {quick_play_server}")
             self._safe_append_log(f"[Launcher] Installing Minecraft {version}...")
             needs_loader_install = False
-            loader_installed = False
             if mod_loader and mod_loader.lower() != "vanilla" and mod_loader.lower() != "none":
                 if current_instance.installed_version_id and current_instance.installed_version_id not in ['Latest', 'N/A', '']:
                     local_versions_dir = Path(minecraft_directory) / "versions" / current_instance.installed_version_id
                     version_exists = local_versions_dir.exists() and (local_versions_dir / f"{current_instance.installed_version_id}.json").exists()
                     if not version_exists:
-                        recovered = find_installed_loader_version(minecraft_directory, mod_loader, version,
-                                                                  getattr(current_instance, 'loader_version', '') or '')
+                        recovered = find_installed_loader_version(minecraft_directory, mod_loader, version, getattr(current_instance, 'loader_version', '') or '')
                         if recovered:
                             self._safe_append_log(f"[Launcher] Recovered installed version id: {recovered}")
                             current_instance.installed_version_id = recovered
@@ -14581,7 +15414,6 @@ class LauncherCore:
                                                 {"setStatus": lambda x: self._safe_append_log(f"[Forge] {x}"), "setProgress": _forg_progress, "setMax": _forg_set_max})
                         current_instance.installed_version_id = version
                         self.instance_manager.save_instances()
-                        loader_installed = True
                     elif mod_loader.lower() == "fabric":
                         fabric_version = getattr(current_instance, 'loader_version', '') or minecraft_launcher_lib.fabric.get_latest_loader_version()
                         if fabric_version:
@@ -14598,7 +15430,6 @@ class LauncherCore:
                             version = f"fabric-loader-{fabric_version}-{version}"
                             current_instance.installed_version_id = version
                             self.instance_manager.save_instances()
-                            loader_installed = True
                     elif mod_loader.lower() == "quilt":
                         self._safe_append_log(f"[Launcher] Installing Quilt...")
                         try:
@@ -14615,9 +15446,8 @@ class LauncherCore:
                             version = f"quilt-loader-{quilt_loader}-{version}"
                             current_instance.installed_version_id = version
                             self.instance_manager.save_instances()
-                            loader_installed = True
                         except Exception as e:
-                            self._safe_append_log(f"[Launcher] Quilt install failed: {e}")
+                            raise RuntimeError(f"Quilt: {e}") from e
                     elif mod_loader.lower() == "neoforge":
                         self._safe_append_log(f"[Launcher] Installing NeoForge...")
                         try:
@@ -14640,11 +15470,10 @@ class LauncherCore:
                                 version = nf.get_installed_version(version, nf_loader_ver)
                                 current_instance.installed_version_id = version
                                 self.instance_manager.save_instances()
-                                loader_installed = True
                             else:
-                                self._safe_append_log(f"[Launcher] No NeoForge versions found for {version}")
+                                raise RuntimeError(f"no build for Minecraft {version}")
                         except Exception as e:
-                            self._safe_append_log(f"[Launcher] NeoForge install failed: {e}")
+                            raise RuntimeError(f"NeoForge: {e}") from e
                     elif mod_loader.lower() == "optifine":
                         self._safe_append_log(f"[Launcher] Installing OptiFine...")
                         try:
@@ -14654,23 +15483,19 @@ class LauncherCore:
                             version = install_optifine(base_mc, minecraft_directory, java_exe, filename=of_file, log_fn=self._safe_append_log, progress_fn=_of_progress)
                             current_instance.installed_version_id = version
                             self.instance_manager.save_instances()
-                            loader_installed = True
                         except Exception as e:
-                            self._safe_append_log(f"[Launcher] OptiFine install failed: {e}")
-            if not loader_installed:
-                self._safe_append_log(f"[Launcher] Preparing {version}...")
-                _install_max = [1]
-                def install_set_max(maximum):
-                    _install_max[0] = max(maximum, 1)
-                def install_progress(current):
-                    with contextlib.suppress(Exception):
-                        percent = min(int((current / _install_max[0]) * 100), 100)
-                        self._submit_progress_update(percent, _qt_t("QT_INSTALLING_PCT", "Installing {name}... {percent}%").format(name=version, percent=percent))
-                minecraft_launcher_lib.install.install_minecraft_version(
-                    version,
-                    minecraft_directory,
-                    callback={"setProgress": install_progress, "setMax": install_set_max, "setStatus": lambda x: self._safe_append_log(f"[Install] {x}")}
-                )
+                            raise RuntimeError(f"OptiFine: {e}") from e
+            if self.cancel_requested:
+                return
+            self._safe_append_log(f"[Launcher] Preparing {version}...")
+            _install_max = [1]
+            def install_set_max(maximum):
+                _install_max[0] = max(maximum, 1)
+            def install_progress(current):
+                with contextlib.suppress(Exception):
+                    percent = min(int((current / _install_max[0]) * 100), 100)
+                    self._submit_progress_update(percent, _qt_t("QT_INSTALLING_PCT", "Installing {name}... {percent}%").format(name=version, percent=percent))
+            minecraft_launcher_lib.install.install_minecraft_version(version, minecraft_directory, callback={"setProgress": install_progress, "setMax": install_set_max, "setStatus": lambda x: self._safe_append_log(f"[Install] {x}")})
             self._submit_progress_update(100, _qt_t("QT_INSTALL_COMPLETE", "Installation complete!"))
             try:
                 apply_video_options(current_instance)
@@ -14685,6 +15510,7 @@ class LauncherCore:
                     options['jvmArguments'].append(flag)
             self._safe_append_log(f"[Launcher] Starting Minecraft...")
             command = minecraft_launcher_lib.command.get_minecraft_command(version, minecraft_directory, options)
+            command = _apply_launcher_brand_args(command, "OrangLauncher")
             command = [arg for arg in command if arg != "--sun-misc-unsafe-memory-access=allow"]
             command = strip_server_blocklist(command, current_instance, current_instance.version if current_instance else version, log_fn=self._safe_append_log)
             try:
@@ -14706,7 +15532,7 @@ class LauncherCore:
             except Exception as e:
                 self._safe_append_log(f"[LWJGL] override failed, using stock libraries: {e}")
             launch_env = build_launch_env(current_instance, self)
-            if platform.system() == "Linux" and _is_wayland_session():
+            if _is_unix_desktop() and _is_wayland_session():
                 self._safe_append_log(f"[Launcher] Display backend: {'X11 (XWayland)' if launch_env.get('XDG_SESSION_TYPE') == 'x11' else 'Wayland (native)'}")
                 mc_tuple = _version_tuple(current_instance.version if current_instance else version)
                 if launch_env.get('XDG_SESSION_TYPE') != 'x11' and mc_tuple and mc_tuple < (1, 20, 2):
@@ -14719,19 +15545,13 @@ class LauncherCore:
                 if rc != 0:
                     self._safe_append_log(f"[Hook] Pre-launch command exited with {rc}, aborting launch")
                     return
+            if self.cancel_requested:
+                return
             if current_instance is not None:
                 command = apply_wrapper_command(command, current_instance.opt("wrapper_cmd"))
             self.after(0, self._on_mc_started)
             _launch_start = time.time()
-            self.mc_process = subprocess.Popen(
-                command,
-                cwd=minecraft_directory,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-                env=launch_env
-            )
+            proc = self.mc_process = subprocess.Popen(command, cwd=minecraft_directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=launch_env)
             try:
                 game_log_path = _launcher_log_dir() / f"game_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
                 game_log = open(game_log_path, "w", encoding="utf-8", errors="replace")
@@ -14742,16 +15562,16 @@ class LauncherCore:
                     with contextlib.suppress(Exception):
                         game_log.write(f"# {version} ({mod_loader}) in {minecraft_directory}\n")
                     self._safe_append_log(f"[Launcher] Game output is saved to {game_log_path}")
-                for line in self.mc_process.stdout:
+                for line in proc.stdout:
                     if self.cancel_requested:
-                        self.mc_process.terminate()
+                        proc.terminate()
                         break
                     self._safe_append_log(line.rstrip())
                     if game_log is not None:
                         with contextlib.suppress(Exception):
                             game_log.write(line)
-                self.mc_process.wait()
-                exit_code = self.mc_process.returncode
+                proc.wait()
+                exit_code = proc.returncode
                 if game_log is not None:
                     with contextlib.suppress(Exception):
                         game_log.write(f"# exit code {exit_code}\n")
@@ -14772,8 +15592,8 @@ class LauncherCore:
             self._safe_append_log(f"[Launcher] Minecraft exited with code {exit_code}")
             if current_instance is not None:
                 self._apply_sharing_for_instance(current_instance)
-            if exit_code != 0:
-                self.after(0, lambda: self._check_crash_report(minecraft_directory, exit_code))
+            if exit_code != 0 and not self.cancel_requested:
+                self.after(0, lambda: self._check_crash_report(minecraft_directory, exit_code, game_log_path if game_log is not None else None))
         except minecraft_launcher_lib.exceptions.VersionNotFound as e:
             bad_ver = str(e)
             try:
@@ -14788,6 +15608,8 @@ class LauncherCore:
         except Exception as e:
             self._safe_append_log(f"[ERROR] Launch failed: {e}")
             self._safe_append_log(traceback.format_exc())
+            if not self.cancel_requested:
+                self.after(0, lambda m=str(e): messagebox.showerror(_qt_t("QT_LAUNCH_FAILED", "Launch failed"), m))
         finally:
             self.after(0, self._restore_ui)
     def install_loader_for_instance(self, instance, loader, loader_version=None):
@@ -14821,11 +15643,7 @@ class LauncherCore:
                     _qlt2_max = [1]
                     def _qlt2_set_max(m): _qlt2_max[0] = max(m, 1)
                     def _qlt2_progress(c): self._submit_progress_update(min(int((c/_qlt2_max[0])*100),100), _qt_t("QT_INSTALLING_PCT", "Installing {name}... {percent}%").format(name="Quilt", percent=min(int((c/_qlt2_max[0])*100),100)))
-                    minecraft_launcher_lib.quilt.install_quilt(
-                        instance.version,
-                        minecraft_directory,
-                        callback={"setStatus": lambda x: self._safe_append_log(f"[Quilt] {x}"), "setProgress": _qlt2_progress, "setMax": _qlt2_set_max}
-                    )
+                    minecraft_launcher_lib.quilt.install_quilt(instance.version, minecraft_directory, callback={"setStatus": lambda x: self._safe_append_log(f"[Quilt] {x}"), "setProgress": _qlt2_progress, "setMax": _qlt2_set_max})
                     try:
                         quilt_loader = minecraft_launcher_lib.quilt.get_latest_loader_version()
                         installed_id = f"quilt-loader-{quilt_loader}-{instance.version}"
@@ -14946,13 +15764,7 @@ class LauncherCore:
         with self._share_lock:
             for instance in self.instance_manager.instances.values():
                 self._apply_sharing_for_instance(instance)
-    _SHARE_TARGETS = [
-        ('share_options',       'options.txt',    'options.txt',         True),
-        ('share_resourcepacks', 'resourcepacks',  'resourcepacks',       False),
-        ('share_shaderpacks',   'shaderpacks',    'shaderpacks',         False),
-        ('share_servers',       'servers.dat',    'servers.dat',         True),
-        ('share_screenshots',   'screenshots',    'screenshots',         False),
-    ]
+    _SHARE_TARGETS = [('share_options','options.txt','options.txt',True), ('share_resourcepacks','resourcepacks','resourcepacks',False), ('share_shaderpacks','shaderpacks','shaderpacks',False), ('share_servers','servers.dat','servers.dat',True),('share_screenshots','screenshots','screenshots',False),]
     def _progress_callback(self, current, total, message=None):
         if self.cancel_requested:
             raise Exception("Operation cancelled by user.")
@@ -15061,14 +15873,12 @@ class LauncherCore:
             player.errorOccurred.connect(lambda err, msg: print(f"[Music] error: {msg}"))
             self._music = (player, output)
         return self._music[0]
-
     def _on_music_status(self, status):
         try:
             if QMediaPlayer is not None and status == QMediaPlayer.MediaStatus.EndOfMedia and self.music_playing:
                 self._play_next_song()
         except Exception as e:
             print(f"[Music] status error: {e}")
-
     def _toggle_music(self):
         player = self._music_player()
         if player is None:
@@ -15133,11 +15943,8 @@ class LauncherCore:
             )
     def _initialize_plugins(self):
         try:
-            
-            #
             # Time wasted here: 5 h now
             # add more if you encounter issues with loading of plugins
-            #
             builtin_plugin_dir = Path(__file__).parent / "oranglauncher" / "plugin"
             launcher_root = DATA_DIR
             user_plugin_dir = launcher_root / "plugins"
@@ -15165,7 +15972,6 @@ class LauncherCore:
                         print(f"[Plugins] Error loading plugin {plugin_path.name}: {e}")
                         traceback.print_exc()
             user_plugin_dir.mkdir(parents=True, exist_ok=True)
-            
             for plugin_path in user_plugin_dir.glob("*.py"):
                 if plugin_path.name.startswith("_"):
                     continue
@@ -15201,7 +16007,6 @@ class LauncherCore:
             self._do_import_mrpack_path(path)
         elif p.endswith('.zip'):
             self._do_import_curseforge_path(path)
-
     # path import
     def _do_import_hpack_path(self, hpack_path: str):
         if hasattr(self, 'status_label'):
@@ -15219,12 +16024,7 @@ class LauncherCore:
                 self.status_label.config(text=_qt_t("QT_READY", "Ready"))
         def _do():
             try:
-                success, message, profile_name = get_horizon_manager().install_hpack(
-                    hpack_path,
-                    self,
-                    log_fn=self._safe_append_log,
-                    progress_fn=self._submit_progress_update,
-                )
+                success, message, profile_name = get_horizon_manager().install_hpack(hpack_path, self, log_fn=self._safe_append_log, progress_fn=self._submit_progress_update,)
                 def done():
                     _restore()
                     if success:
@@ -15432,22 +16232,17 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
         else:
             _qt_later(fn, ms)
         return None
-
     def after_cancel(self, ident):
         pass
-
     def winfo_exists(self):
         return True
-
     def _get_theme_color(self, key):
         return self.theme.c(key)
-
     def version_values(self):
         try:
             return list(get_available_versions())
         except Exception:
             return []
-
     def validate_version(self, version):
         values = self.version_values()
         if version in values or not values:
@@ -15467,10 +16262,14 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
         if loader == "neoforge":
             nf = _NeoforgeCompat()
             return nf.get_loader_versions(mc_version, True) or nf.get_loader_versions(mc_version, False)
-        if loader == "fabric":
-            return [v["version"] for v in minecraft_launcher_lib.fabric.get_all_loader_versions()]
-        if loader == "quilt":
-            return [v["version"] for v in minecraft_launcher_lib.quilt.get_all_loader_versions()]
+        if loader in ("fabric", "quilt"):
+            meta = "https://meta.fabricmc.net/v2" if loader == "fabric" else "https://meta.quiltmc.org/v3"
+            resp = _http_session.get(f"{meta}/versions/loader/{urllib.parse.quote(mc_version)}", timeout=20)
+            if resp.status_code in (400, 404):
+                return []
+            resp.raise_for_status()
+            supported = {v["loader"]["version"] for v in resp.json()}
+            return [v["version"] for v in getattr(minecraft_launcher_lib, loader).get_all_loader_versions() if v["version"] in supported]
         if loader == "optifine":
             return get_optifine_files_for(mc_version)
         return []
@@ -15497,8 +16296,7 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
         self.nav_buttons = {}
         self.stack = QtWidgets.QStackedWidget()
         self.page_widgets = {}
-        self._page_builders = {"news": lambda: QtNewsPage(self), "logs": lambda: QtLogPage(self), "instances": lambda: QtInstancesPage(self),
-                               "content": lambda: QtContentPage(self), "settings": lambda: QtSettingsPage(self)}
+        self._page_builders = {"news": lambda: QtNewsPage(self), "logs": lambda: QtLogPage(self), "instances": lambda: QtInstancesPage(self),"content": lambda: QtContentPage(self), "settings": lambda: QtSettingsPage(self)}
         for key, tkey, default, icon in self.PAGES:
             b = QtWidgets.QPushButton(_tr(self, tkey, default))
             b.setObjectName("topnav")
@@ -15591,7 +16389,6 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
     def update_bottom_visibility(self):
         self.progress_bar.setVisible(bool(self.show_progress_bar.get()))
         self.status_label_widget.setVisible(bool(self.show_status_bar.get()))
-
     def _page(self, key):
         w = self.page_widgets.get(key)
         if w is None:
@@ -15599,7 +16396,6 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
             self.page_widgets[key] = w
             self.stack.addWidget(w)
         return w
-
     @property
     def news_page(self):
         return self._page("news")
@@ -15609,7 +16405,6 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
     @property
     def settings_page(self):
         return self._page("settings")
-
     def show_page(self, key):
         self.nav_buttons[key].setChecked(True)
         self.stack.setCurrentWidget(self._page(key))
@@ -15620,22 +16415,18 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
             self.content_page.ensure_loaded()
         elif key == "instances":
             self.instances_page.refresh()
-
     def show_content(self, content_type):
         self.show_page("content")
         self.content_page.refresh_instances()
         self.content_page.set_type(content_type)
-
     def _select_tab_by_text(self, text):
         for key, tkey, default, _icon in self.PAGES:
             if _tr(self, tkey, default).strip() == str(text).strip():
                 self.show_page(key)
                 return True
         return False
-
     def set_status(self, text):
         self.status_label_widget.setText(str(text))
-
     def _apply_progress_update(self, percent, status_text):
         with contextlib.suppress(Exception):
             self.progress_bar.setRange(0, 100)
@@ -15643,7 +16434,6 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
             self.progress.set(percent)
             if status_text:
                 self.status_label_widget.setText(str(status_text))
-
     def refresh_accounts(self):
         self._profiles_cache = None
         try:
@@ -15666,7 +16456,6 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
         self.account_combo.blockSignals(False)
         if self.page_widgets.get("settings") is not None:
             self.settings_page.refresh_accounts()
-
     def _on_account_selected(self):
         if not self.profiles_list:
             return
@@ -15691,14 +16480,11 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
             self._store_account(profile)
             return
         self.set_status(_qt_t("QT_MS_SIGNING_IN", "Signing in with Microsoft..."))
-
         def work():
             return _ms_token_flow_qt(mode)
-
         def done(tokens):
             profile.update(tokens)
             self._store_account(profile)
-
         def fail(err):
             self.set_status(_qt_t("QT_READY", "Ready"))
             if isinstance(err, LoginCancelled):
@@ -15731,8 +16517,7 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
         _save_settings(self)
         if self.page_widgets.get("settings") is not None:
             sp = self.settings_page
-            if hasattr(sp, "horizon_details_box"):
-                sp.horizon_details_box.setVisible(enabled)
+            sp.rust_row.setVisible(enabled)
             if hasattr(sp, "horizon_toggle_row"):
                 sp.horizon_toggle_row.refresh()
         if not enabled:
@@ -15787,7 +16572,6 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
                 self.content_page.refresh_instances()
             if self.page_widgets.get("instances") is not None:
                 self.instances_page.refresh(force=True)
-
     def _edit_current_instance(self):
         inst = self.instance_manager.get_selected_instance()
         if inst is None:
@@ -15795,17 +16579,13 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
             return
         self.show_page("instances")
         self.instances_page.open_editor(inst)
-
     def toggle_music(self):
         self._toggle_music()
-
-
     def _on_play_clicked(self):
         if self._play_mode == "play":
             self._launch_game()
         else:
             self._cancel_launch()
-
     def _set_play_mode(self, mode):
         self._play_mode = mode
         if mode == "play":
@@ -15817,7 +16597,6 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
         else:
             self.play_button.setText(_tr(self, "CANCELLING", "Cancelling..."))
             self.play_button.setEnabled(False)
-
     def _launch_game(self):
         if self.launch_thread is not None and self.launch_thread.is_alive():
             messagebox.showinfo(_tr(self, "LAUNCHER_BUSY", "Busy"), _tr(self, "LAUNCHER_BUSY_MSG", "A launch is already in progress."))
@@ -15877,6 +16656,7 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
         self.launch_thread.start()
 
     def _cancel_launch(self):
+        self.cancel_requested = True
         if self.mc_process is not None:
             try:
                 self.mc_process.terminate()
@@ -15892,7 +16672,6 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
             self.set_status(_tr(self, "STOPPED", _qt_t("QT_STOPPED", "Stopped")))
             self._restore_ui()
         else:
-            self.cancel_requested = True
             self._set_play_mode("cancelling")
             self.set_status(_tr(self, "CANCELLING_LAUNCH", "Cancelling launch..."))
 
@@ -15930,24 +16709,18 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
         _qt_later(lambda: self._append_log(line))
     def log_message(self, message):
         self._append_log(message)
-
-    def _check_crash_report(self, minecraft_directory, exit_code):
+    def _check_crash_report(self, minecraft_directory, exit_code, game_log=None):
         try:
             crash_dir = Path(minecraft_directory) / "crash-reports"
-            if not crash_dir.exists():
-                return
-            reports = sorted(crash_dir.glob("crash-*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
-            if not reports:
-                return
-            latest = reports[0]
-            if time.time() - latest.stat().st_mtime > 600:
+            reports = [p for p in crash_dir.glob("crash-*.txt") if time.time() - p.stat().st_mtime <= 600]
+            latest = max(reports, key=lambda p: p.stat().st_mtime, default=game_log)
+            if latest is None:
                 return
             lines = latest.read_text(encoding="utf-8", errors="replace").splitlines()
-            summary = "\n".join([l for l in lines[:80] if l.strip()][:30])
+            summary = "\n".join([l for l in (lines[-80:] if latest == game_log else lines[:80]) if l.strip()][:30])
             QtCrashDialog(self, exit_code, latest, summary).show()
         except Exception as e:
             print(f"[DEBUG] Error reading crash report: {e}")
-
     def _check_connectivity(self):
         def work():
             try:
@@ -15961,7 +16734,6 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
             self.offline_label.setVisible(not online)
         _qt_run_bg(work, done, lambda e: None)
         QTimer.singleShot(60000, self._check_connectivity)
-
     def _delete_telemetry_if_enabled(self):
         if not self.delete_telemetry_on_startup.get():
             return
@@ -15987,7 +16759,6 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
 
     def check_updates(self):
         self.set_status(_qt_t("QT_CHECKING_UPDATES", "Checking for updates..."))
-
         def done(result):
             available, version, url, notes = result
             if available:
@@ -16051,9 +16822,22 @@ def qt_main(open_file_arg=None):
     window = QtLauncher()
     if open_file_arg:
         window._pending_open_file = open_file_arg
+    if _host_os() == "darwin":
+        class _MacFileOpenFilter(QObject):
+            def eventFilter(self, obj, event):
+                if event.type() == QtCore.QEvent.Type.FileOpen:
+                    fpath = event.file()
+                    if fpath and fpath.lower().endswith((".mrpack", ".zip", ".orangpack", ".hpack")):
+                        if hasattr(window, "_handle_open_pack_file"):
+                            _qt_later(lambda p=fpath: window._handle_open_pack_file(p))
+                        else:
+                            window._pending_open_file = fpath
+                        return True
+                return False
+        window._mac_open_filter = _MacFileOpenFilter(app)
+        app.installEventFilter(window._mac_open_filter)
     window.show()
     return app.exec()
-
 
 def _reexec_as_module():
     if getattr(sys, "frozen", False) or "__compiled__" in globals():
@@ -16068,8 +16852,7 @@ def _reexec_as_module():
         os.execve(sys.executable, [sys.executable, "-c", code] + sys.argv[1:], env)
     except Exception as e:
         print(f"[startup] module re-exec skipped: {e}")
-
-# defenitly main.....
+# defenitly main....
 def main():
     try:
         _migrate_legacy_data()
@@ -16098,8 +16881,6 @@ def main():
             if not arg.startswith('-') and (arg.endswith('.mrpack') or arg.endswith('.zip') or arg.endswith('.orangpack') or arg.endswith('.hpack')):
                 open_file_arg = arg
                 break
-        if platform.system() == "Linux":
-            _register_mrpack_association()
         sys.exit(qt_main(open_file_arg))
     except KeyboardInterrupt:
         print("\\cya :>")

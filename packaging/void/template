@@ -1,0 +1,111 @@
+pkgname=oranglauncher
+version=10.0.0
+revision=1
+archs="x86_64 i686 aarch64 riscv64"
+create_wrksrc=yes
+short_desc="Modular Minecraft launcher with modpack and profile management"
+maintainer="adasjusk <adasjusk@oranges.lt>"
+license="GPL-3.0-or-later"
+homepage="https://oranges.lt"
+case "$XBPS_TARGET_MACHINE" in
+	x86_64)
+		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}-Linux/launcher_x64_linux_${version}.tar.gz"
+		checksum=0000000000000000000000000000000000000000000000000000000000000000
+		;;
+	i686)
+		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}-Linux/launcher_x86_linux_${version}.tar.gz"
+		checksum=0000000000000000000000000000000000000000000000000000000000000000
+		;;
+	aarch64)
+		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}-Linux/launcher_arm64_linux_${version}.tar.gz"
+		checksum=0000000000000000000000000000000000000000000000000000000000000000
+		;;
+	riscv64)
+		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}-Linux/launcher_riscv64_linux_${version}.tar.gz"
+		checksum=0000000000000000000000000000000000000000000000000000000000000000
+		;;
+	*)
+		broken="Unsupported architecture: ${XBPS_TARGET_MACHINE}"
+		;;
+esac
+depends="alsa-lib dbus-libs fontconfig libEGL libXcomposite libXdamage libXrandr libXtst libpulseaudio libxkbcommon libxkbcommon-x11 mesa nss pciutils xcb-util-cursor xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-wm"
+nostrip=yes
+noshlibprovides=yes
+noverifyrdeps=yes
+
+do_install() {
+	vmkdir usr/lib/oranglauncher
+	vmkdir usr/bin
+	vmkdir usr/share/applications
+	vmkdir usr/share/mime/packages
+	vmkdir usr/share/icons/hicolor/256x256/apps
+
+	cp -a "${wrksrc}/." "${DESTDIR}/usr/lib/oranglauncher/"
+	chmod -R a+rX "${DESTDIR}/usr/lib/oranglauncher"
+	find "${DESTDIR}/usr/lib/oranglauncher" -type d -exec chmod 0755 {} +
+	find "${DESTDIR}/usr/lib/oranglauncher" -type f -perm /111 -exec chmod 0755 {} +
+	find "${DESTDIR}/usr/lib/oranglauncher" -type f ! -perm /111 -exec chmod 0644 {} +
+	chmod 0755 "${DESTDIR}/usr/lib/oranglauncher/launcher.bin"
+
+	cat <<'EOF' > "${DESTDIR}/usr/bin/oranglauncher"
+#!/bin/sh
+LIBDIR="/usr/lib/oranglauncher"
+for p in "${LIBDIR}/PySide6/Qt/libexec/QtWebEngineProcess" "${LIBDIR}/PySide6/Qt/bin/QtWebEngineProcess" "${LIBDIR}/QtWebEngineProcess" "${LIBDIR}/PySide6/QtWebEngineProcess"; do
+	if [ -x "$p" ]; then
+		export QTWEBENGINEPROCESS_PATH="${QTWEBENGINEPROCESS_PATH:-$p}"
+		break
+	fi
+done
+for r in "${LIBDIR}/PySide6/Qt/resources" "${LIBDIR}" "${LIBDIR}/PySide6/resources"; do
+	if [ -f "$r/qtwebengine_resources.pak" ]; then
+		export QTWEBENGINE_RESOURCES_PATH="${QTWEBENGINE_RESOURCES_PATH:-$r}"
+		break
+	fi
+done
+for l in "${LIBDIR}/PySide6/Qt/translations/qtwebengine_locales" "${LIBDIR}/qtwebengine_locales" "${LIBDIR}/PySide6/Qt/resources/qtwebengine_locales"; do
+	if [ -d "$l" ]; then
+		export QTWEBENGINE_LOCALES_PATH="${QTWEBENGINE_LOCALES_PATH:-$l}"
+		break
+	fi
+done
+exec "${LIBDIR}/launcher.bin" "$@"
+EOF
+	chmod 0755 "${DESTDIR}/usr/bin/oranglauncher"
+
+	if [ -f "${wrksrc}/oranglauncher/images/orange.png" ]; then
+		vinstall "${wrksrc}/oranglauncher/images/orange.png" 644 usr/share/icons/hicolor/256x256/apps oranglauncher.png
+	fi
+
+	cat <<'EOF' > "${DESTDIR}/usr/share/applications/oranglauncher.desktop"
+[Desktop Entry]
+Type=Application
+Name=OrangLauncher
+GenericName=Minecraft Launcher
+GenericName[en]=Minecraft Launcher
+GenericName[lt]=Minecraft paleidiklis
+Comment=Modular Minecraft launcher with modpack and profile management
+Comment[lt]=Modulinis Minecraft paleidiklis su modpaketais ir profiliais
+Exec=oranglauncher %f
+Icon=oranglauncher
+Terminal=false
+Categories=Game;
+Keywords=Minecraft;Launcher;Modrinth;MrPack;
+MimeType=application/x-mrpack;application/zip;
+StartupNotify=true
+StartupWMClass=oranglauncher
+EOF
+	chmod 0644 "${DESTDIR}/usr/share/applications/oranglauncher.desktop"
+
+	cat <<'EOF' > "${DESTDIR}/usr/share/mime/packages/oranglauncher.xml"
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-mrpack">
+    <comment>Modrinth Modpack</comment>
+    <comment xml:lang="lt">Modrinth modpaketas</comment>
+    <icon name="oranglauncher"/>
+    <glob pattern="*.mrpack"/>
+  </mime-type>
+</mime-info>
+EOF
+	chmod 0644 "${DESTDIR}/usr/share/mime/packages/oranglauncher.xml"
+}

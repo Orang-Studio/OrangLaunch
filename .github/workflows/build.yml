@@ -176,8 +176,8 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           cd /tmp/aur-oranglauncher
-          git config user.name "vakarux"
-          git config user.email "vakaris@oranges.lt"
+          git config user.name "adasjusk"
+          git config user.email "adasjusk@oranges.lt"
           git add PKGBUILD .SRCINFO
           git commit -m "Update to ${VERSION}"
           git push origin master

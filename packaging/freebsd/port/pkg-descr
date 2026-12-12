@@ -1,0 +1,7 @@
+OrangLauncher is a modular and customizable Minecraft launcher built with
+Python and PySide6. It supports multi-profile and instance management,
+Modrinth (.mrpack) modpacks, resource packs, shaders, automatic Java runtime
+discovery, LWJGL 3 FreeBSD native library overrides, and Microsoft OAuth2
+authentication.
+
+WWW: https://oranges.lt

@@ -9,26 +9,9 @@
   <img src="https://github.com/user-attachments/assets/7fbfd975-3fb2-4857-815f-6fb2c86dc3ca" width="903" height="616" alt="orange">
 </p>
 
-## Installation 
-
-## Arch/Linux x64
-Installation via AUR: 
-```shell
-yay -Syu oranglauncher-bin
-```
-there is also without -bin version where it compiles itself<br>
-Portable installation zip: [launcher_x64_linux_9.0.0.tar.gz](https://github.com/Orang-Studio/OrangLaunch/releases)<br>
-
-## Windows 10-11 x86-x64; arm32-arm64
-Download installer: [OrangLauncher_Windows_x.x.x.msi](https://github.com/Orang-Studio/OrangLaunch/releases)<br>
-Download zip: [launcher_x86_win_x.x.x.zip](https://github.com/Orang-Studio/OrangLaunch/releases)<br>
-Download zip: [launcher_arms_win_x.x.x.zip](https://github.com/Orang-Studio/OrangLaunch/releases)
-
-
 # About This Minecraft Launcher
 This launcher is designed to be a modular, modern, and highly customizable Minecraft launcher experience. It uses Python for backend that keeps everything lightweight, fast, and fully scriptable.
 
-# Accounts 
 ## Microsoft (mojang)
 This is achieved by using localhost and microsoft official page. If that fails, then it will use browser to connect. It's safe for you to use this, because the launcher gets the token from the Microsoft servers, not from me! Token is required to indentify if you are legit owner of your account.
 
@@ -86,5 +69,5 @@ Go to GitHub Wiki up in the GitHub website of this repo, and open Wiki. You will
 We added support for Minecraft Rust (Made by horizon devs, really thanks! https://github.com/horizon-rust/horizon).
 
 # Info
-- Platforms: Linux/GNU; Winslop; MacOS
+- Platforms: Linux/GNU; FreeBSD; Winslop; MacOS
 - Made by human with 🧡, fixed by AI ✨

@@ -1,0 +1,96 @@
+id: lt.oranges.OrangLauncher
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: oranglauncher
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --talk-name=org.freedesktop.portal.Desktop
+  - --filesystem=xdg-documents
+  - --filesystem=xdg-download
+  - --persist=.minecraft
+  - --persist=.oranglauncher
+  - --env=QTWEBENGINE_DISABLE_SANDBOX=1
+
+modules:
+  - name: oranglauncher
+    buildsystem: simple
+    build-commands:
+      - install -dm755 /app/lib/oranglauncher /app/bin /app/share/applications /app/share/mime/packages /app/share/icons/hicolor/256x256/apps /app/share/metainfo
+      - cp -a . /app/lib/oranglauncher/
+      - rm -f /app/lib/oranglauncher/oranglauncher.desktop /app/lib/oranglauncher/oranglauncher-mime.xml /app/lib/oranglauncher/lt.oranges.OrangLauncher.metainfo.xml
+      - chmod -R a+rX /app/lib/oranglauncher
+      - find /app/lib/oranglauncher -type d -exec chmod 0755 {} +
+      - find /app/lib/oranglauncher -type f -perm /111 -exec chmod 0755 {} +
+      - find /app/lib/oranglauncher -type f ! -perm /111 -exec chmod 0644 {} +
+      - chmod 0755 /app/lib/oranglauncher/launcher.bin
+      - |
+        cat <<'EOF' > /app/bin/oranglauncher
+        #!/bin/sh
+        LIBDIR="/app/lib/oranglauncher"
+        export QTWEBENGINE_DISABLE_SANDBOX="${QTWEBENGINE_DISABLE_SANDBOX:-1}"
+        for p in "${LIBDIR}/PySide6/Qt/libexec/QtWebEngineProcess" "${LIBDIR}/PySide6/Qt/bin/QtWebEngineProcess" "${LIBDIR}/QtWebEngineProcess" "${LIBDIR}/PySide6/QtWebEngineProcess"; do
+          if [ -x "$p" ]; then
+            export QTWEBENGINEPROCESS_PATH="${QTWEBENGINEPROCESS_PATH:-$p}"
+            break
+          fi
+        done
+        for r in "${LIBDIR}/PySide6/Qt/resources" "${LIBDIR}" "${LIBDIR}/PySide6/resources"; do
+          if [ -f "$r/qtwebengine_resources.pak" ]; then
+            export QTWEBENGINE_RESOURCES_PATH="${QTWEBENGINE_RESOURCES_PATH:-$r}"
+            break
+          fi
+        done
+        for l in "${LIBDIR}/PySide6/Qt/translations/qtwebengine_locales" "${LIBDIR}/qtwebengine_locales" "${LIBDIR}/PySide6/Qt/resources/qtwebengine_locales"; do
+          if [ -d "$l" ]; then
+            export QTWEBENGINE_LOCALES_PATH="${QTWEBENGINE_LOCALES_PATH:-$l}"
+            break
+          fi
+        done
+        exec "${LIBDIR}/launcher.bin" "$@"
+        EOF
+      - chmod 0755 /app/bin/oranglauncher
+      - sed 's/^Icon=oranglauncher$/Icon=lt.oranges.OrangLauncher/' oranglauncher.desktop > /app/share/applications/lt.oranges.OrangLauncher.desktop
+      - chmod 0644 /app/share/applications/lt.oranges.OrangLauncher.desktop
+      - sed 's/name="oranglauncher"/name="lt.oranges.OrangLauncher"/' oranglauncher-mime.xml > /app/share/mime/packages/lt.oranges.OrangLauncher.xml
+      - chmod 0644 /app/share/mime/packages/lt.oranges.OrangLauncher.xml
+      - install -Dm644 /app/lib/oranglauncher/oranglauncher/images/orange.png /app/share/icons/hicolor/256x256/apps/lt.oranges.OrangLauncher.png
+      - install -Dm644 lt.oranges.OrangLauncher.metainfo.xml /app/share/metainfo/lt.oranges.OrangLauncher.metainfo.xml
+    sources:
+      - type: archive
+        url: https://github.com/Orang-Studio/OrangLaunch/releases/download/10.0.0-Linux/launcher_x64_linux_10.0.0.tar.gz
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+        strip-components: 0
+        only-arches:
+          - x86_64
+      - type: archive
+        url: https://github.com/Orang-Studio/OrangLaunch/releases/download/10.0.0-Linux/launcher_arm64_linux_10.0.0.tar.gz
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+        strip-components: 0
+        only-arches:
+          - aarch64
+      - type: archive
+        url: https://github.com/Orang-Studio/OrangLaunch/releases/download/10.0.0-Linux/launcher_x86_linux_10.0.0.tar.gz
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+        strip-components: 0
+        only-arches:
+          - i386
+      - type: archive
+        url: https://github.com/Orang-Studio/OrangLaunch/releases/download/10.0.0-Linux/launcher_riscv64_linux_10.0.0.tar.gz
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+        strip-components: 0
+        only-arches:
+          - riscv64
+      - type: file
+        path: ../assets/oranglauncher.desktop
+      - type: file
+        path: ../assets/oranglauncher-mime.xml
+      - type: file
+        path: lt.oranges.OrangLauncher.metainfo.xml

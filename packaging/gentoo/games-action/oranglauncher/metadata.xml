@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+  <maintainer type="person">
+    <email>adasjusk@oranges.lt</email>
+    <name>adasjusk</name>
+  </maintainer>
+  <upstream>
+    <remote-id type="github">Orang-Studio/OrangLaunch</remote-id>
+    <bugs-to>https://github.com/Orang-Studio/OrangLaunch/issues</bugs-to>
+  </upstream>
+</pkgmetadata>

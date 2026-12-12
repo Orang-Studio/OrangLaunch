@@ -1,0 +1,6 @@
+oranglauncher (10.0.0-1) unstable; urgency=medium
+
+  * Release 10.0.0 with standalone PySide6 and QtWebEngine Linux bundle.
+  * Install desktop entry, application icon, and Modrinth mrpack MIME type.
+
+ -- adasjusk <adasjusk@oranges.lt>  Thu, 10 Dec 2026 12:00:00 +0000

@@ -210,7 +210,13 @@ __marimo__/
 
 # OrangLauncher build artifacts
 build/
+dist/
 *.AppImage
 AppDir/
 *.tar.gz
 *.snap
+
+packaging/aur/oranglauncher-bin/
+packaging/aur/oranglauncher-src/
+!packaging/**/*.sh
+!packaging/**/*.spec

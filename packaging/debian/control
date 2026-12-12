@@ -1,0 +1,39 @@
+Source: oranglauncher
+Section: games
+Priority: optional
+Maintainer: adasjusk <adasjusk@oranges.lt>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Homepage: https://oranges.lt
+Vcs-Browser: https://github.com/Orang-Studio/OrangLaunch
+Vcs-Git: https://github.com/Orang-Studio/OrangLaunch.git
+
+Package: oranglauncher
+Architecture: amd64 i386 arm64 riscv64
+Depends: ${misc:Depends},
+ libc6,
+ libgl1,
+ libegl1,
+ libxkbcommon0,
+ libxkbcommon-x11-0,
+ libfontconfig1,
+ libdbus-1-3,
+ libnss3,
+ libxcomposite1,
+ libxdamage1,
+ libxrandr2,
+ libxtst6,
+ libasound2t64 | libasound2,
+ libpulse0,
+ libpci3,
+ libxcb-cursor0,
+ libxcb-icccm4,
+ libxcb-image0,
+ libxcb-keysyms1,
+ libxcb-render-util0,
+ libxcb-shape0,
+ libxcb-xkb1
+Description: Modular Minecraft launcher with modpack and profile management
+ OrangLauncher is a modular and customizable Minecraft launcher built with
+ Python and PySide6. It supports multi-profile management, Modrinth mrpack
+ modpacks, resource packs, shaders, and Microsoft OAuth2 authentication.

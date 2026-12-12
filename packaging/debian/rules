@@ -1,0 +1,48 @@
+#!/usr/bin/make -f
+export DH_VERBOSE = 1
+
+%:
+	dh $@
+
+override_dh_auto_build:
+
+override_dh_auto_test:
+
+override_dh_strip:
+
+override_dh_dwz:
+
+override_dh_shlibdeps:
+
+override_dh_install:
+	dh_install
+	chmod -R a+rX debian/oranglauncher/usr/lib/oranglauncher
+	find debian/oranglauncher/usr/lib/oranglauncher -type d -exec chmod 0755 {} +
+	find debian/oranglauncher/usr/lib/oranglauncher -type f -perm /111 -exec chmod 0755 {} +
+	find debian/oranglauncher/usr/lib/oranglauncher -type f ! -perm /111 -exec chmod 0644 {} +
+	chmod 0755 debian/oranglauncher/usr/lib/oranglauncher/launcher.bin
+	install -dm755 debian/oranglauncher/usr/bin
+	printf '%s\n' \
+		'#!/bin/sh' \
+		'LIBDIR="/usr/lib/oranglauncher"' \
+		'for p in "$${LIBDIR}/PySide6/Qt/libexec/QtWebEngineProcess" "$${LIBDIR}/PySide6/Qt/bin/QtWebEngineProcess" "$${LIBDIR}/QtWebEngineProcess" "$${LIBDIR}/PySide6/QtWebEngineProcess"; do' \
+		'  if [ -x "$$p" ]; then' \
+		'    export QTWEBENGINEPROCESS_PATH="$${QTWEBENGINEPROCESS_PATH:-$$p}"' \
+		'    break' \
+		'  fi' \
+		'done' \
+		'for r in "$${LIBDIR}/PySide6/Qt/resources" "$${LIBDIR}" "$${LIBDIR}/PySide6/resources"; do' \
+		'  if [ -f "$$r/qtwebengine_resources.pak" ]; then' \
+		'    export QTWEBENGINE_RESOURCES_PATH="$${QTWEBENGINE_RESOURCES_PATH:-$$r}"' \
+		'    break' \
+		'  fi' \
+		'done' \
+		'for l in "$${LIBDIR}/PySide6/Qt/translations/qtwebengine_locales" "$${LIBDIR}/qtwebengine_locales" "$${LIBDIR}/PySide6/Qt/resources/qtwebengine_locales"; do' \
+		'  if [ -d "$$l" ]; then' \
+		'    export QTWEBENGINE_LOCALES_PATH="$${QTWEBENGINE_LOCALES_PATH:-$$l}"' \
+		'    break' \
+		'  fi' \
+		'done' \
+		'exec "$${LIBDIR}/launcher.bin" "$$@"' \
+		> debian/oranglauncher/usr/bin/oranglauncher
+	chmod 0755 debian/oranglauncher/usr/bin/oranglauncher

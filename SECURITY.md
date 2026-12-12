@@ -1,28 +1,23 @@
-## Table of Contents
-1. [Security Policy](#security-policy)
-2. [Security Overview](#security-overview)
-3. [Supported Versions](#rupported-versions)
-4. [Reporting a Vulnerability](#reporting-a-vulnerability)
-5. [Account Security](#account-security)
-6. [Microsoft Account Safety](#microsoft-account-safety)
-7. [Offline Accounts](#offline-accounts)
-8. [Plugin Sandboxing](#plugin-sandboxing)
-
-
 # Security Policy
-This is OrangLauncher Supported versions also bugfixes get released once a month and we publish this for one linux distro.
-If you want to make this open to more distros, contact us first.
+This is OrangLauncher Supported versions also bugfixes get released once a month.
+If you want to make this open to more distros, contribute.
 
 ## Supported Versions
 The Operating systems support, also we do not support python version of windows because issues and lag.
 
-| Version          | Supported           |
-| ---------------- | ------------------- |
-| Linux Global     | :white_check_mark:  |
-| Arch Linux       | :white_check_mark:  |
-| Windows 10 WPF   | :white_check_mark:  |
-| Windows 11 WinUI | :white_check_mark:  |
-| Windows Python   | :x:                 |
+| Version                  | Supported           |
+| ------------------------ | ------------------- |
+| Arch/CachyOS/SteamOS     | :white_check_mark:  |
+| Windows                  | :white_check_mark:  |
+| Fedora Linux             | :white_check_mark:  |
+| Ubuntu Linux             | :white_check_mark:  |
+| AppImage                 | :white_check_mark:  |
+| Flatpak                  | :white_check_mark:  |
+| Debian Linux             | :white_check_mark:  |
+| Nixpkgs                  | :white_check_mark:  |
+| Gentoo Linux             | :white_check_mark:  |
+| Homebrew                 | :white_check_mark:  |
+| Void Linux               | :white_check_mark:  |
 
 ## Reporting a Vulnerability
 
@@ -55,16 +50,6 @@ OrangLauncher uses Microsoft's official authentication:
 - :white_check_mark: DO NOT PRESS LINKS ON PUBLIC SERVERS THAT YOU DON'T KNOW, INCLUDING GIVEAWAYS IF THEY ARE NOT FROM SERVER WEBSITE!!!
 - :white_check_mark: Revoke access if launcher access compromised
 
-### Offline Accounts
-
-For offline play without authentication:
-
-**Security Notes**:
-- :white_check_mark: No account information required
-- :white_check_mark: Purely local play
-- :white_check_mark: Cannot join online servers (except LAN)
-- :x: Not for multiplayer servers, but for "offline" ones like mc.oranges.lt
-
 ### Plugin Sandboxing
 
 Plugins run in restricted environment with limited access:
@@ -80,7 +65,3 @@ Plugins run in restricted environment with limited access:
 - Access other user files
 - Modify launcher core functionality yet somewhat
 - Access other profiles token data
-
-**Last Updated**: April 2026  
-**Security Level**: High (Open Source, Maintainable by others)  
-**Report Issues**: GitHub Issues

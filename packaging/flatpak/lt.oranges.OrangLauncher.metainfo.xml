@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>lt.oranges.OrangLauncher</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <update_contact>adasjusk@oranges.lt</update_contact>
+  <name>OrangLauncher</name>
+  <summary>Modular Minecraft launcher with modpack and profile management</summary>
+  <developer id="lt.oranges">
+    <name>Orang Studio</name>
+  </developer>
+  <description>
+    <p>
+      OrangLauncher is a modular and customizable Minecraft launcher built with
+      Python and PySide6. It manages game profiles, Modrinth mrpack modpacks,
+      resource packs, shaders, and Microsoft OAuth2 accounts.
+    </p>
+    <ul>
+      <li>Multi-profile management with configurable game version, loader, and memory</li>
+      <li>Modrinth modpack (.mrpack) installation and modding panel</li>
+      <li>Resource pack and shader management</li>
+      <li>Built-in news hub and community translations</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">lt.oranges.OrangLauncher.desktop</launchable>
+  <url type="homepage">https://oranges.lt</url>
+  <url type="bugtracker">https://github.com/Orang-Studio/OrangLaunch/issues</url>
+  <url type="vcs-browser">https://github.com/Orang-Studio/OrangLaunch</url>
+  <categories>
+    <category>Game</category>
+  </categories>
+  <provides>
+    <binary>oranglauncher</binary>
+    <mediatype>application/x-mrpack</mediatype>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="10.0.0" date="2026-12-10">
+      <description>
+        <p>
+          Release 10.0.0 with standalone PySide6 and QtWebEngine Linux packaging,
+          multi-distribution support, and improved modpack and profile handling.
+        </p>
+      </description>
+    </release>
+  </releases>
+</component>
