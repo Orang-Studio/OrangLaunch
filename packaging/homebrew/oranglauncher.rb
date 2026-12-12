@@ -7,12 +7,12 @@ class Oranglauncher < Formula
   on_linux do
     on_intel do
       url "https://github.com/Orang-Studio/OrangLaunch/releases/download/10.0.0/launcher_x64_linux_10.0.0.tar.gz"
-      sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+      sha256 "ed0e43ab986fb1e71123391c1abfa8591b45a15c601176c6ba6f8701727d331e"
     end
 
     on_arm do
       url "https://github.com/Orang-Studio/OrangLaunch/releases/download/10.0.0/launcher_arm64_linux_10.0.0.tar.gz"
-      sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+      sha256 "081d5c6a1778d6f4742e49b1a8f54c8825225d75d61df4abd30b599830da49ad"
     end
 
     depends_on "alsa-lib"
@@ -25,7 +25,7 @@ class Oranglauncher < Formula
 
   on_macos do
     url "https://github.com/Orang-Studio/OrangLaunch/archive/refs/tags/10.0.0.tar.gz"
-    sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+    sha256 "179a70e286d0dd155a95f45eb6e9c4d74f257caaec341cff7f39b5fe074ea353"
 
     depends_on "python@3.12"
   end

@@ -10,19 +10,19 @@ homepage="https://oranges.lt"
 case "$XBPS_TARGET_MACHINE" in
 	x86_64)
 		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}/launcher_x64_linux_${version}.tar.gz"
-		checksum=0000000000000000000000000000000000000000000000000000000000000000
+		checksum=ed0e43ab986fb1e71123391c1abfa8591b45a15c601176c6ba6f8701727d331e
 		;;
 	i686)
 		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}/launcher_x86_linux_${version}.tar.gz"
-		checksum=0000000000000000000000000000000000000000000000000000000000000000
+		checksum=0b74ebd3280ed572b853205113034df1b18c93de2988aa1a9facd11ba3a91ae0
 		;;
 	aarch64)
 		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}/launcher_arm64_linux_${version}.tar.gz"
-		checksum=0000000000000000000000000000000000000000000000000000000000000000
+		checksum=081d5c6a1778d6f4742e49b1a8f54c8825225d75d61df4abd30b599830da49ad
 		;;
 	riscv64)
 		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}/launcher_riscv64_linux_${version}.tar.gz"
-		checksum=0000000000000000000000000000000000000000000000000000000000000000
+		checksum=5cbc440ba7d107f86ee2ff43a504610de51f78bee99fb24515e5cbd03f5d30de
 		;;
 	*)
 		broken="Unsupported architecture: ${XBPS_TARGET_MACHINE}"
