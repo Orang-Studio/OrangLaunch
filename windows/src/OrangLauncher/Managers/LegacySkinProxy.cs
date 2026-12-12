@@ -119,8 +119,9 @@ namespace OrangLauncher.Managers
                 {
                     canvas.Clear(SKColors.Transparent);
                     var h = src.Height >= src.Width ? src.Height / 2 : src.Height;
-                    using var paint = new SKPaint { FilterQuality = SKFilterQuality.None, BlendMode = SKBlendMode.Src };
-                    canvas.DrawBitmap(src, new SKRect(0, 0, src.Width, h), new SKRect(0, 0, 64, 32), paint);
+                    using var paint = new SKPaint { BlendMode = SKBlendMode.Src };
+                    using var srcImage = SKImage.FromBitmap(src);
+                    canvas.DrawImage(srcImage, new SKRect(0, 0, src.Width, h), new SKRect(0, 0, 64, 32), new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None), paint);
                 }
                 using var img = SKImage.FromBitmap(dst);
                 using var enc = img.Encode(SKEncodedImageFormat.Png, 100);
