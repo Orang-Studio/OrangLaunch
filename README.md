@@ -70,4 +70,4 @@ We added support for Minecraft Rust (Made by horizon devs, really thanks! https:
 
 # Info
 - Platforms: Linux/GNU; FreeBSD; Winslop; MacOS
-- Made by human with 🧡, fixed by AI ✨
+- Made by human with 🧡, fixed by AI ✨- Python launcher (Linux, FreeBSD, macOS) is in the repo root, Windows .NET app is in `windows/`

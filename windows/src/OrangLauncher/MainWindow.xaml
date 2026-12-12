@@ -1,0 +1,1627 @@
+<Window x:Class="OrangLauncher.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:OrangLauncher"
+        xmlns:olcontrols="clr-namespace:OrangLauncher.Controls"
+        xmlns:wpf="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        mc:Ignorable="d"
+        Title="OrangLauncher" Height="820" Width="1280" MinWidth="1280"
+        WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+    Background="{DynamicResource BgPrimaryBrush}"
+    Style="{DynamicResource DefaultWindowStyle}">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Styles/themes/Icons.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <local:FileNameConverter x:Key="FileNameConverter"/>
+            <local:InstanceIconConverter x:Key="InstanceIconConverter"/>
+            <local:Base64ImageConverter x:Key="Base64ImageConverter"/>
+            <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
+            <Style TargetType="{x:Type ContextMenu}">
+                <Setter Property="Background" Value="{DynamicResource BgSecondaryBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="HasDropShadow" Value="True"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type ContextMenu}">
+                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="0" Padding="2">
+                                <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style TargetType="{x:Type MenuItem}">
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}"/>
+                <Setter Property="Padding" Value="8,6"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type MenuItem}">
+                            <Border x:Name="Bd" Background="{TemplateBinding Background}" 
+                                    Padding="{TemplateBinding Padding}" CornerRadius="0">
+                                <ContentPresenter ContentSource="Header" 
+                                                  HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsHighlighted" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BgHoverBrush}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="RustToggleSwitchStyle" TargetType="CheckBox">
+                <Setter Property="Background" Value="{DynamicResource BgTertiaryBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="CheckBox">
+                            <Grid x:Name="templateRoot" Background="Transparent" SnapsToDevicePixels="True">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="toggleTrack"
+                                        Grid.Column="0"
+                                        Width="44" Height="24"
+                                        CornerRadius="0"
+                                        Background="{DynamicResource BgTertiaryBrush}"
+                                        BorderBrush="{DynamicResource BorderBrush}"
+                                        BorderThickness="1"
+                                        VerticalAlignment="Center"
+                                        Margin="0,0,10,0">
+                                    <Grid>
+                                        <Border x:Name="toggleThumb"
+                                                Width="18" Height="18"
+                                                CornerRadius="0"
+                                                Background="#888888"
+                                                HorizontalAlignment="Left"
+                                                Margin="2,0,0,0"/>
+                                        <Viewbox x:Name="rustThumbLogo"
+                                                 Width="19" Height="19"
+                                                 HorizontalAlignment="Right"
+                                                 VerticalAlignment="Center"
+                                                 Margin="0,0,2,0"
+                                                 Stretch="Uniform"
+                                                 Visibility="Collapsed">
+                                            <Canvas Width="108" Height="108">
+                                                <Path Fill="White" Data="F0 m71.05 23.68c-26.06 0-47.27 21.22-47.27 47.27s21.22 47.27 47.27 47.27 47.27-21.22 47.27-47.27-21.22-47.27-47.27-47.27zm-.07 4.2a3.1 3.11 0 0 1 3.02 3.11 3.11 3.11 0 0 1 -6.22 0 3.11 3.11 0 0 1 3.2-3.11zm7.12 5.12a38.27 38.27 0 0 1 26.2 18.66l-3.67 8.28c-.63 1.43.02 3.11 1.44 3.75l7.06 3.13a38.27 38.27 0 0 1 .08 6.64h-3.93c-.39 0-.55.26-.55.64v1.8c0 4.24-2.39 5.17-4.49 5.4-2 .23-4.21-.84-4.49-2.06-1.18-6.63-3.14-8.04-6.24-10.49 3.85-2.44 7.85-6.05 7.85-10.87 0-5.21-3.57-8.49-6-10.1-3.42-2.25-7.2-2.7-8.22-2.7h-40.6a38.27 38.27 0 0 1 21.41-12.08l4.79 5.02c1.08 1.13 2.87 1.18 4 .09zm-44.2 23.02a3.11 3.11 0 0 1 3.02 3.11 3.11 3.11 0 0 1 -6.22 0 3.11 3.11 0 0 1 3.2-3.11zm74.15.14a3.11 3.11 0 0 1 3.02 3.11 3.11 3.11 0 0 1 -6.22 0 3.11 3.11 0 0 1 3.2-3.11zm-68.29.5h5.42v24.44h-10.94a38.27 38.27 0 0 1 -1.24-14.61l6.7-2.98c1.43-.64 2.08-2.31 1.44-3.74zm22.62.26h12.91c.67 0 4.71.77 4.71 3.8 0 2.51-3.1 3.41-5.65 3.41h-11.98zm0 17.56h9.89c.9 0 4.83.26 6.08 5.28.39 1.54 1.26 6.56 1.85 8.17.59 1.8 2.98 5.4 5.53 5.4h16.14a38.27 38.27 0 0 1 -3.54 4.1l-6.57-1.41c-1.53-.33-3.04.65-3.37 2.18l-1.56 7.28a38.27 38.27 0 0 1 -31.91-.15l-1.56-7.28c-.33-1.53-1.83-2.51-3.36-2.18l-6.43 1.38a38.27 38.27 0 0 1 -3.32-3.92h31.27c.35 0 .59-.06.59-.39v-11.06c0-.32-.24-.39-.59-.39h-9.15zm-14.43 25.33a3.11 3.11 0 0 1 3.02 3.11 3.11 3.11 0 0 1 -6.22 0 3.11 3.11 0 0 1 3.2-3.11zm46.05.14a3.11 3.11 0 0 1 3.02 3.11 3.11 3.11 0 0 1 -6.22 0 3.11 3.11 0 0 1 3.2-3.11z">
+                                                    <Path.RenderTransform>
+                                                        <TranslateTransform X="-17" Y="-17"/>
+                                                    </Path.RenderTransform>
+                                                </Path>
+                                                <Path Fill="White" Stroke="White" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="F0 m115.68 70.95a44.63 44.63 0 0 1 -44.63 44.63 44.63 44.63 0 0 1 -44.63-44.63 44.63 44.63 0 0 1 44.63-44.63 44.63 44.63 0 0 1 44.63 44.63zm-.84-4.31 6.96 4.31-6.96 4.31 5.98 5.59-7.66 2.87 4.78 6.65-8.09 1.32 3.4 7.46-8.19-.29 1.88 7.98-7.98-1.88.29 8.19-7.46-3.4-1.32 8.09-6.65-4.78-2.87 7.66-5.59-5.98-4.31 6.96-4.31-6.96-5.59 5.98-2.87-7.66-6.65 4.78-1.32-8.09-7.46 3.4.29-8.19-7.98 1.88 1.88-7.98-8.19.29 3.4-7.46-8.09-1.32 4.78-6.65-7.66-2.87 5.98-5.59-6.96-4.31 6.96-4.31-5.98-5.59 7.66-2.87-4.78-6.65 8.09-1.32-3.4-7.46 8.19.29-1.88-7.98 7.98 1.88-.29-8.19 7.46 3.4 1.32-8.09 6.65 4.78 2.87-7.66 5.59 5.98 4.31-6.96 4.31 6.96 5.59-5.98 2.87 7.66 6.65-4.78 1.32 8.09 7.46-3.4-.29 8.19 7.98-1.88-1.88 7.98 8.19-.29-3.4 7.46 8.09 1.32-4.78 6.65 7.66 2.87z">
+                                                    <Path.RenderTransform>
+                                                        <TranslateTransform X="-17" Y="-17"/>
+                                                    </Path.RenderTransform>
+                                                </Path>
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Grid>
+                                </Border>
+                                <ContentPresenter x:Name="contentPresenter"
+                                                  Grid.Column="1"
+                                                  Focusable="False"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  Margin="{TemplateBinding Padding}"
+                                                  RecognizesAccessKey="True"
+                                                  SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"
+                                                  VerticalAlignment="Center"/>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsChecked" Value="False">
+                                    <Setter TargetName="toggleTrack" Property="Background" Value="{DynamicResource BgTertiaryBrush}"/>
+                                    <Setter TargetName="toggleThumb" Property="Background" Value="#888888"/>
+                                    <Setter TargetName="toggleThumb" Property="Visibility" Value="Visible"/>
+                                    <Setter TargetName="rustThumbLogo" Property="Visibility" Value="Collapsed"/>
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="toggleTrack" Property="Background" Value="#867DBC"/>
+                                    <Setter TargetName="toggleTrack" Property="BorderBrush" Value="#867DBC"/>
+                                    <Setter TargetName="toggleThumb" Property="Visibility" Value="Collapsed"/>
+                                    <Setter TargetName="rustThumbLogo" Property="Visibility" Value="Visible"/>
+                                </Trigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="toggleThumb" Property="Background" Value="#AAAAAA"/>
+                                    <Setter TargetName="toggleTrack" Property="BorderBrush" Value="#867DBC"/>
+                                </Trigger>
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsMouseOver" Value="True"/>
+                                        <Condition Property="IsChecked" Value="True"/>
+                                    </MultiTrigger.Conditions>
+                                    <Setter TargetName="toggleTrack" Property="Background" Value="#9B93CC"/>
+                                    <Setter TargetName="toggleTrack" Property="BorderBrush" Value="#9B93CC"/>
+                                </MultiTrigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="toggleTrack" Property="Opacity" Value="0.5"/>
+                                    <Setter TargetName="contentPresenter" Property="Opacity" Value="0.5"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+    <Grid SnapsToDevicePixels="True">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TabControl x:Name="MainTabControl" Grid.Row="0" Margin="10"
+                    Style="{DynamicResource DefaultTabControlStyle}"
+                    ItemContainerStyle="{DynamicResource DefaultTabItemStyle}"
+                    SnapsToDevicePixels="True">
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{DynamicResource FgPrimaryBrush}">
+                            <Rectangle.OpacityMask>
+                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/news.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Rectangle.OpacityMask>
+                        </Rectangle>
+                        <TextBlock Text="{Binding LocalizedUpdateNotes}"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <Grid Background="{DynamicResource BgPrimaryBrush}">
+                    <wpf:WebView2 x:Name="NewsWebView" Source="https://oranges.lt/launcher.html" Margin="5"/>
+                    <WebBrowser x:Name="NewsWebBrowser" Margin="5" Visibility="Collapsed" Focusable="False"/>
+                    <Grid x:Name="NewsNativePanel" Margin="5" Visibility="Collapsed" Background="{DynamicResource BgPrimaryBrush}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock x:Name="NewsNativeTitle" Grid.Row="0" Text="Update Notes" FontSize="20" FontWeight="Bold"
+                                   Margin="10,10,10,4" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="10,0,10,0">
+                            <StackPanel x:Name="NewsNativeStack"/>
+                        </ScrollViewer>
+                        <TextBlock Grid.Row="2" Margin="10,6,10,10">
+                            <Hyperlink Click="NewsNativeBrowserLink_Click">
+                                <TextBlock x:Name="NewsNativeBrowserText" Text="Open news in browser"/>
+                            </Hyperlink>
+                        </TextBlock>
+                    </Grid>
+                </Grid>
+            </TabItem>
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{DynamicResource FgPrimaryBrush}">
+                            <Rectangle.OpacityMask>
+                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/logs.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Rectangle.OpacityMask>
+                        </Rectangle>
+                        <TextBlock Text="{Binding LocalizedLauncherLog}"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <Grid Background="{DynamicResource BgPrimaryBrush}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBox x:Name="LogTextBox" Grid.Row="0" IsReadOnly="True" 
+                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                           FontFamily="Consolas" FontSize="10" Margin="10"
+                           Style="{DynamicResource DefaultTextBoxStyle}"/>
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="10,5,10,10">
+                        <Button x:Name="CopyLogButton" Padding="10,5" Margin="0,0,8,0"
+                              Style="{DynamicResource DefaultButtonStyle}" Click="CopyLogButton_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                    <Rectangle.OpacityMask>
+                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/dublicate.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    </Rectangle.OpacityMask>
+                                </Rectangle>
+                                <TextBlock x:Name="CopyLogText" Text="Copy Log"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="ExportLogButton" Padding="10,5" Margin="0,0,8,0"
+                              Style="{DynamicResource DefaultButtonStyle}" Click="ExportLogButton_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                    <Rectangle.OpacityMask>
+                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/update.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    </Rectangle.OpacityMask>
+                                </Rectangle>
+                                <TextBlock x:Name="ExportLogText" Text="Export to mclo.gs"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="ClearLogButton" Padding="10,5"
+                              Style="{DynamicResource DefaultButtonStyle}" Click="ClearLogButton_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                    <Rectangle.OpacityMask>
+                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/delete.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    </Rectangle.OpacityMask>
+                                </Rectangle>
+                                <TextBlock Text="{Binding LocalizedClearLog, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{DynamicResource FgPrimaryBrush}">
+                            <Rectangle.OpacityMask>
+                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/instances.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Rectangle.OpacityMask>
+                        </Rectangle>
+                        <TextBlock Text="{Binding LocalizedGameProfiles}"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <Grid Margin="10" Background="{DynamicResource BgPrimaryBrush}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <Grid x:Name="GameProfilesListView" Grid.RowSpan="2" Background="{DynamicResource BgPrimaryBrush}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <WrapPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,10" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding LocalizedGameProfilesTitle}" FontSize="20" FontWeight="Bold" 
+                                     VerticalAlignment="Center" Foreground="{DynamicResource FgPrimaryBrush}" Margin="0,0,20,5"/>
+                            <Button x:Name="AddProfileButton" Margin="0,0,10,5" Padding="15,6" 
+                                  Style="{DynamicResource DefaultButtonStyle}" Click="AddProfileButton_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                        <Rectangle.OpacityMask>
+                                            <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/newprofile.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        </Rectangle.OpacityMask>
+                                    </Rectangle>
+                                    <TextBlock Text="{Binding LocalizedNewProfile}"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ImportModpackButton" Margin="0,0,10,5" Padding="15,6" 
+                                  Style="{DynamicResource DefaultButtonStyle}" Click="ImportModpackButton_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                        <Rectangle.OpacityMask>
+                                            <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/mrpack.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        </Rectangle.OpacityMask>
+                                    </Rectangle>
+                                    <TextBlock Text="{Binding LocalizedImportMrpack, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ImportOrangpackButton" Margin="0,0,10,5" Padding="15,6" 
+                                  Style="{DynamicResource DefaultButtonStyle}" Click="ImportOrangpackButton_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                        <Rectangle.OpacityMask>
+                                            <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/install.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        </Rectangle.OpacityMask>
+                                    </Rectangle>
+                                    <TextBlock Text="{Binding LocalizedImportOrangpack, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ImportHpackButton" Margin="0,0,10,5" Padding="15,6" Visibility="Collapsed"
+                                  Style="{DynamicResource DefaultButtonStyle}" Click="ImportHpackButton_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                        <Rectangle.OpacityMask>
+                                            <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/install.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        </Rectangle.OpacityMask>
+                                    </Rectangle>
+                                    <TextBlock Text="{Binding LocalizedImportHpack, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                </StackPanel>
+                            </Button>
+                        </WrapPanel>
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl x:Name="ProfilesItemsControl" ItemsSource="{Binding GameInstances}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Width="280" Height="90" Margin="0,0,15,15" Background="{DynamicResource BgSecondaryBrush}" 
+                                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="0" Padding="10">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Image Grid.Column="0" Source="{Binding Path=., Converter={StaticResource InstanceIconConverter}}" 
+                                                       Width="64" Height="64" Margin="0,0,12,0" VerticalAlignment="Center"
+                                                       RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="14" 
+                                                             Foreground="{DynamicResource FgPrimaryBrush}" TextTrimming="CharacterEllipsis"
+                                                             Margin="0,0,0,4"/>
+                                                    <TextBlock Text="{Binding Version}" FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,2"/>
+                                                    <TextBlock Text="{Binding ModLoader}" FontSize="11" Foreground="{DynamicResource FgTertiaryBrush}"/>
+                                                </StackPanel>
+                                                <Button Grid.Column="2" Padding="6" Width="28" Height="28" MinWidth="0" VerticalAlignment="Center"
+                                                        Style="{DynamicResource DefaultButtonStyle}" Background="Transparent" BorderThickness="0"
+                                                        Click="InstanceContextMenu_Click" Tag="{Binding}">
+                                                    <Rectangle Width="16" Height="16" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{DynamicResource FgSecondaryBrush}">
+                                                        <Rectangle.OpacityMask>
+                                                            <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/settings.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                        </Rectangle.OpacityMask>
+                                                    </Rectangle>
+                                                    <Button.ContextMenu>
+                                                        <ContextMenu Opened="InstanceMenu_Opened">
+                                                            <MenuItem Header="Select" Click="SelectInstance_Click" Tag="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                                            <MenuItem Header="Edit" Click="EditInstance_Click" Tag="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                                            <MenuItem Header="Duplicate" Click="DuplicateInstance_Click" Tag="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                                            <MenuItem Header="Open Folder" Click="OpenInstanceFolder_Click" Tag="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                                            <MenuItem Header="Export" Click="ExportInstance_Click" Tag="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                                            <Separator Background="{DynamicResource BorderBrush}"/>
+                                                            <MenuItem Header="Delete" Click="DeleteInstance_Click" Tag="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Foreground="#FF5555"/>
+                                                        </ContextMenu>
+                                                    </Button.ContextMenu>
+                                                </Button>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                    <Grid x:Name="GameProfilesEditorHost" Grid.RowSpan="2" Background="{DynamicResource BgPrimaryBrush}" Visibility="Collapsed"/>
+                    <Grid x:Name="GameProfilesEditView" Grid.RowSpan="2" Background="{DynamicResource BgPrimaryBrush}" Visibility="Collapsed">
+                        <Grid>
+                            <Border Background="{DynamicResource BgSecondaryBrush}" CornerRadius="0" Padding="30" 
+                                    VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="600" MinWidth="450">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <Button Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                            Style="{DynamicResource IconButtonStyle}" Click="CancelProfileButton_Click"
+                                            Width="32" Height="32" Margin="0,-5,-5,0">
+                                        <Rectangle Width="14" Height="14" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                                   Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
+                                            <Rectangle.OpacityMask>
+                                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/close.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                            </Rectangle.OpacityMask>
+                                        </Rectangle>
+                                    </Button>
+                                    <StackPanel Grid.Row="1" HorizontalAlignment="Center" Margin="0,0,0,20">
+                                        <Button x:Name="InstanceIconButton" Width="64" MinHeight="64" Background="Transparent" BorderThickness="0" Click="InstanceIconButton_Click" Cursor="Hand">
+                                            <Grid>
+                                                <Image x:Name="InstanceIconImage" Width="48" Height="48" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                <Rectangle Width="14" Height="14" Margin="0,0,5,5" VerticalAlignment="Bottom" HorizontalAlignment="Right" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/edit.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                            </Grid>
+                                        </Button>
+                                        <TextBlock x:Name="EditProfileTitle" Text="{Binding LocalizedCreateProfile, RelativeSource={RelativeSource AncestorType=Window}}" FontSize="20" FontWeight="Bold" 
+                                                 Foreground="{DynamicResource FgPrimaryBrush}" HorizontalAlignment="Center" Margin="0,10,0,0"/>
+                                    </StackPanel>
+                                    <ScrollViewer Grid.Row="2" MaxHeight="400" VerticalScrollBarVisibility="Auto">
+                                        <StackPanel Margin="0,0,10,0">
+                                            <Label Content="{Binding LocalizedName, RelativeSource={RelativeSource AncestorType=Window}}" Foreground="{DynamicResource FgPrimaryBrush}" Margin="0,0,0,5"/>
+                                            <TextBox x:Name="ProfileNameTextBox" Style="{DynamicResource DefaultTextBoxStyle}" Margin="0,0,0,15"/>
+                                            <Grid Margin="0,0,0,15">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="10"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0">
+                                                    <Label Content="{Binding LocalizedModLoader, RelativeSource={RelativeSource AncestorType=Window}}" Foreground="{DynamicResource FgPrimaryBrush}" Margin="0,0,0,5"/>
+                                                    <ComboBox x:Name="ProfileModLoaderComboBox" Style="{DynamicResource DefaultComboBoxStyle}"
+                                                              SelectionChanged="ProfileModLoaderComboBox_SelectionChanged">
+                                                        <ComboBoxItem Content="Vanilla" Tag="vanilla"/>
+                                                        <ComboBoxItem Content="Forge" Tag="forge"/>
+                                                        <ComboBoxItem Content="Fabric" Tag="fabric"/>
+                                                        <ComboBoxItem Content="Quilt" Tag="quilt"/>
+                                                        <ComboBoxItem Content="NeoForge" Tag="neoforge"/>
+                                                        <ComboBoxItem Content="OptiFine" Tag="optifine"/>
+                                                        <ComboBoxItem x:Name="HorizonLoaderComboItem" Content="Horizon (Rust)" Tag="horizon" Visibility="Collapsed"/>
+                                                    </ComboBox>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2">
+                                                    <Label Content="{Binding LocalizedLoaderVersion, RelativeSource={RelativeSource AncestorType=Window}}" Foreground="{DynamicResource FgPrimaryBrush}" Margin="0,0,0,5"/>
+                                                    <ComboBox x:Name="ProfileModLoaderVersionComboBox" Style="{DynamicResource DefaultComboBoxStyle}" IsEditable="True"/>
+                                                </StackPanel>
+                                            </Grid>
+                                            <Label Content="{Binding LocalizedVersion, RelativeSource={RelativeSource AncestorType=Window}}" Foreground="{DynamicResource FgPrimaryBrush}" Margin="0,0,0,5"/>
+                                            <ComboBox x:Name="ProfileVersionComboBox" Style="{DynamicResource DefaultComboBoxStyle}" Margin="0,0,0,8" SelectionChanged="ProfileVersionComboBox_SelectionChanged"/>
+                                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,15">
+                                                <CheckBox x:Name="ProfileSnapshotsCheckBox" Content="{Binding LocalizedShowSnapshots}" Margin="0,0,15,5" Foreground="{DynamicResource FgPrimaryBrush}" Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                                <CheckBox x:Name="ProfileBetasCheckBox" Content="{Binding LocalizedShowBetas}" Margin="0,0,15,5" Foreground="{DynamicResource FgPrimaryBrush}" Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                                <CheckBox x:Name="ProfileAlphasCheckBox" Content="{Binding LocalizedShowAlphas}" Margin="0,0,15,5" Foreground="{DynamicResource FgPrimaryBrush}" Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                            </WrapPanel>
+                                            <Label x:Name="ProfileRamLabel" Content="{Binding LocalizedRam, RelativeSource={RelativeSource AncestorType=Window}}" Foreground="{DynamicResource FgPrimaryBrush}" Margin="0,0,0,5"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
+                                                <TextBlock Text="{Binding Value, ElementName=ProfileRamSlider, StringFormat={}{0:F0} MB}" 
+                                                           Foreground="{DynamicResource FgPrimaryBrush}" Width="60" VerticalAlignment="Center"/>
+                                                <Slider x:Name="ProfileRamSlider" Width="300" Minimum="1024" Maximum="32768" TickFrequency="256" 
+                                                        IsSnapToTickEnabled="True" SmallChange="256" LargeChange="1024" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <StackPanel x:Name="ProfileJavaOptionsPanel">
+                                                <Label Content="{Binding LocalizedPerformance, RelativeSource={RelativeSource AncestorType=Window}}" Foreground="{DynamicResource FgPrimaryBrush}" Margin="0,0,0,5"/>
+                                                <ComboBox x:Name="ProfilePerformanceTierComboBox" Style="{DynamicResource DefaultComboBoxStyle}" Margin="0,0,0,15">
+                                                    <ComboBoxItem Content="Auto (Detect)" Tag="Auto" IsSelected="True"/>
+                                                    <ComboBoxItem Content="Low (Conservative)" Tag="Low"/>
+                                                    <ComboBoxItem Content="Mid (Balanced)" Tag="Mid"/>
+                                                    <ComboBoxItem Content="High (Aggressive)" Tag="High"/>
+                                                </ComboBox>
+                                                <Label Content="{Binding LocalizedJavaVersion, RelativeSource={RelativeSource AncestorType=Window}}" Foreground="{DynamicResource FgPrimaryBrush}" Margin="0,0,0,5"/>
+                                                <ComboBox x:Name="ProfileJavaComboBox" Style="{DynamicResource DefaultComboBoxStyle}" Margin="0,0,0,15"/>
+                                            </StackPanel>
+                                            <Label x:Name="ProfileJavaArgsLabel" Content="{Binding LocalizedJavaArgs, RelativeSource={RelativeSource AncestorType=Window}}" Foreground="{DynamicResource FgPrimaryBrush}" Margin="0,0,0,5"/>
+                                            <TextBox x:Name="ProfileJavaArgsTextBox" Style="{DynamicResource DefaultTextBoxStyle}" Margin="0,0,0,10"/>
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,20,0,0">
+                                        <Button x:Name="SaveProfileButton" Margin="0,0,10,0" Padding="30,8" 
+                                              Style="{DynamicResource DefaultButtonStyle}" Click="SaveProfileButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/check.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedSave, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Padding="30,8" Style="{DynamicResource DefaultButtonStyle}" 
+                                              Click="CancelProfileButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/close.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedCancel, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </TabItem>
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{DynamicResource FgPrimaryBrush}">
+                            <Rectangle.OpacityMask>
+                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/resourcepacks.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                </Rectangle.OpacityMask>
+                            </Rectangle>
+                            <TextBlock Text="{Binding LocalizedResourcePacks}"/>
+                        </StackPanel>
+                    </TabItem.Header>
+                    <TabControl x:Name="ResourcePacksTabControl" Style="{DynamicResource DefaultTabControlStyle}" ItemContainerStyle="{DynamicResource DefaultTabItemStyle}" SelectionChanged="ResourcePacksTabControl_SelectionChanged" Background="{DynamicResource BgPrimaryBrush}">
+                        <TabItem>
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal">
+                                    <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{DynamicResource FgPrimaryBrush}">
+                                        <Rectangle.OpacityMask>
+                                            <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/resourcepacks.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        </Rectangle.OpacityMask>
+                                    </Rectangle>
+                                    <TextBlock Text="{Binding LocalizedResourcePacksTab, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                </StackPanel>
+                            </TabItem.Header>
+                            <Grid Margin="10" Background="{DynamicResource BgPrimaryBrush}">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <StackPanel Grid.Row="0" Margin="0,0,0,10">
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding LocalizedSearch, RelativeSource={RelativeSource AncestorType=Window}}" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                        <TextBox Grid.Column="1" x:Name="ResourcePacksSearchTextBox" MinWidth="250" MaxWidth="500" HorizontalAlignment="Stretch" Style="{DynamicResource DefaultTextBoxStyle}" TextChanged="ResourcePacksSearchTextBox_TextChanged"/>
+                                    </Grid>
+                                    <WrapPanel Orientation="Horizontal">
+                                        <Button x:Name="RefreshResourcePacksButton" Margin="0,0,10,5" Padding="10,5" 
+                                          Style="{DynamicResource DefaultButtonStyle}" Click="RefreshResourcePacksButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/refresh.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedRefresh, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="AddResourcePackButton" Margin="0,0,10,5" Padding="10,5" 
+                                          Style="{DynamicResource DefaultButtonStyle}" Click="AddResourcePackButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/add.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedAddPack, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="UpdateResourcePacksButton" Margin="0,0,10,5" Padding="10,5" 
+                                          Style="{DynamicResource DefaultButtonStyle}" Click="UpdateResourcePacksButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/update.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedUpdate, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="RemoveResourcePackButton" Margin="0,0,10,5" Padding="10,5"
+                                          Style="{DynamicResource DefaultButtonStyle}" Click="RemoveResourcePackButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/remove.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedRemove, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="OpenResourcePacksButton" Margin="0,0,0,5" Padding="10,5" 
+                                          Style="{DynamicResource DefaultButtonStyle}" Click="OpenResourcePacksButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/folder.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedOpenFolder, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                </StackPanel>
+                                <ListBox x:Name="ResourcePacksListBox" Grid.Row="1" SelectionMode="Extended" Style="{DynamicResource DefaultListBoxStyle}">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal" Margin="5">
+                                                <TextBlock Text="{Binding Name}" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                                <TextBlock Text="{Binding Size}" Margin="10,0,0,0" FontSize="10" VerticalAlignment="Bottom" Foreground="{DynamicResource FgTertiaryBrush}"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Grid>
+                        </TabItem>
+                        <TabItem>
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal">
+                                    <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{DynamicResource FgPrimaryBrush}">
+                                        <Rectangle.OpacityMask>
+                                            <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/shaderpacks.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        </Rectangle.OpacityMask>
+                                    </Rectangle>
+                                    <TextBlock Text="{Binding LocalizedShaderPacksTab, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                </StackPanel>
+                            </TabItem.Header>
+                            <Grid Margin="10" Background="{DynamicResource BgPrimaryBrush}">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <StackPanel Grid.Row="0" Margin="0,0,0,10">
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding LocalizedSearch, RelativeSource={RelativeSource AncestorType=Window}}" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                        <TextBox Grid.Column="1" x:Name="ShaderPacksSearchTextBox" MinWidth="250" MaxWidth="500" HorizontalAlignment="Stretch" Style="{DynamicResource DefaultTextBoxStyle}" TextChanged="ShaderPacksSearchTextBox_TextChanged"/>
+                                    </Grid>
+                                    <WrapPanel Orientation="Horizontal">
+                                        <Button x:Name="RefreshShaderPacksButton" Margin="0,0,10,5" Padding="10,5" 
+                                          Style="{DynamicResource DefaultButtonStyle}" Click="RefreshShaderPacksButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/refresh.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedRefresh, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="AddShaderPackButton" Margin="0,0,10,5" Padding="10,5" 
+                                          Style="{DynamicResource DefaultButtonStyle}" Click="AddShaderPackButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/add.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedAddShader, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="UpdateShaderPacksButton" Margin="0,0,10,5" Padding="10,5" 
+                                          Style="{DynamicResource DefaultButtonStyle}" Click="UpdateShaderPacksButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/update.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedUpdate, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="RemoveShaderPackButton" Margin="0,0,10,5" Padding="10,5"
+                                          Style="{DynamicResource DefaultButtonStyle}" Click="RemoveShaderPackButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/remove.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedRemove, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="OpenShaderPacksButton" Margin="0,0,0,5" Padding="10,5" 
+                                          Style="{DynamicResource DefaultButtonStyle}" Click="OpenShaderPacksButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/folder.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedOpenFolder, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                </StackPanel>
+                                <ListBox x:Name="ShaderPacksListBox" Grid.Row="1" SelectionMode="Extended" Style="{DynamicResource DefaultListBoxStyle}">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal" Margin="5">
+                                                <TextBlock Text="{Binding Name}" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Grid>
+                        </TabItem>
+                        <TabItem x:Name="ModdingTabItem">
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal">
+                                    <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{DynamicResource FgPrimaryBrush}">
+                                        <Rectangle.OpacityMask>
+                                            <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/mods.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        </Rectangle.OpacityMask>
+                                    </Rectangle>
+                                    <TextBlock Text="{Binding LocalizedModdingTab, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                </StackPanel>
+                            </TabItem.Header>
+                            <Grid Margin="10" Background="{DynamicResource BgPrimaryBrush}">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <StackPanel Grid.Row="0" Margin="0,0,0,10">
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding LocalizedMods}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <TextBlock Grid.Column="1" x:Name="ModsProfileInfoTextBlock" Text=" | Profile: None" 
+                                                 VerticalAlignment="Center" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding LocalizedSearch, RelativeSource={RelativeSource AncestorType=Window}}" VerticalAlignment="Center" Margin="20,0,10,0" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                        <TextBox Grid.Column="3" x:Name="ModsSearchTextBox" Width="200" Style="{DynamicResource DefaultTextBoxStyle}" TextChanged="ModsSearchTextBox_TextChanged" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <WrapPanel Orientation="Horizontal">
+                                        <Button x:Name="AddModButton" Margin="0,0,10,5" Padding="15,5" 
+                                              Style="{DynamicResource DefaultButtonStyle}" Click="AddModButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/add.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedAddMod, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="ToggleModButton" Margin="0,0,10,5" Padding="15,5"
+                                              Style="{DynamicResource DefaultButtonStyle}" Click="ToggleModButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/select.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedEnableDisableMod, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="UpdateModsButton" Margin="0,0,10,5" Padding="15,5" 
+                                              Style="{DynamicResource DefaultButtonStyle}" Click="UpdateModsButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/update.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedUpdate, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="RestoreModBackupsButton" Margin="0,0,10,5" Padding="15,5"
+                                              Style="{DynamicResource DefaultButtonStyle}" Click="RestoreModBackupsButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/refresh.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedRestoreModBackups, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="RefreshModsButton" Margin="0,0,10,5" Padding="15,5"
+                                              Style="{DynamicResource DefaultButtonStyle}" Click="RefreshModsButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/refresh.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedRefresh, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="RemoveModButton" Margin="0,0,10,5" Padding="15,5" 
+                                              Style="{DynamicResource DefaultButtonStyle}" Click="RemoveModButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/remove.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedRemoveSelected, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="OpenModsFolderButton" Margin="0,0,10,5" Padding="15,5" 
+                                              Style="{DynamicResource DefaultButtonStyle}" Click="OpenModsFolderButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/folder.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedOpenFolder, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="GetModsContentButton" Margin="0,0,10,5" Padding="15,5"
+                                              Style="{DynamicResource DefaultButtonStyle}" Click="GetModsContentButton_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/search.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedGetMods, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                </StackPanel>
+                                <ListBox x:Name="ModsListBox" Grid.Row="1" Margin="0,0,0,10" SelectionMode="Extended"
+                                    MouseDoubleClick="ModsListBox_MouseDoubleClick"
+                                    Style="{DynamicResource DefaultListBoxStyle}">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" Margin="5" Opacity="{Binding Opacity}">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Name}" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                                <TextBlock Text="{Binding Size}" FontSize="10" Foreground="{DynamicResource FgTertiaryBrush}"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock x:Name="ModCountTextBlock" Grid.Row="2" Text="0 mods loaded" HorizontalAlignment="Right" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                        </Grid>
+                    </TabItem>
+                </TabControl>
+            </TabItem>
+            <TabItem x:Name="ServersWorldsTabItem">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{DynamicResource FgPrimaryBrush}">
+                            <Rectangle.OpacityMask>
+                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/server.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Rectangle.OpacityMask>
+                        </Rectangle>
+                        <TextBlock Text="{Binding LocalizedServerManager}"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <Grid x:Name="MainServersWorldsHost" Background="{DynamicResource BgPrimaryBrush}"/>
+            </TabItem>
+            <TabItem x:Name="ContentTabItem">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{DynamicResource FgPrimaryBrush}">
+                            <Rectangle.OpacityMask>
+                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/download.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Rectangle.OpacityMask>
+                        </Rectangle>
+                        <TextBlock x:Name="ContentTabHeaderText" Text="Content"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <Grid Background="{DynamicResource BgPrimaryBrush}" Margin="10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock x:Name="ContentSourceLabel" Text="Marketplace:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                            <ComboBox x:Name="ContentSourceComboBox" Style="{DynamicResource DefaultComboBoxStyle}" MinWidth="170" SelectedIndex="0" SelectionChanged="ContentSource_Changed">
+                                <ComboBoxItem Content="Modrinth" Tag="modrinth"/>
+                                <ComboBoxItem Content="Horizon Marketplace" Tag="horizon"/>
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="ContentTabMods" Content="Mods" Style="{DynamicResource DefaultButtonStyle}" Padding="12,6" Margin="0,0,5,0" Click="ContentTabButton_Click" Tag="mod"/>
+                            <Button x:Name="ContentTabResourcePacks" Content="Resource Packs" Style="{DynamicResource DefaultButtonStyle}" Padding="12,6" Margin="0,0,5,0" Click="ContentTabButton_Click" Tag="resourcepack"/>
+                            <Button x:Name="ContentTabDataPacks" Content="Data Packs" Style="{DynamicResource DefaultButtonStyle}" Padding="12,6" Margin="0,0,5,0" Click="ContentTabButton_Click" Tag="datapack"/>
+                            <Button x:Name="ContentTabShaders" Content="Shaders" Style="{DynamicResource DefaultButtonStyle}" Padding="12,6" Margin="0,0,5,0" Click="ContentTabButton_Click" Tag="shader"/>
+                            <Button x:Name="ContentTabModpacks" Content="Modpacks" Style="{DynamicResource DefaultButtonStyle}" Padding="12,6" Click="ContentTabButton_Click" Tag="modpack"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="ContentSearchBox" Grid.Column="0" Style="{DynamicResource DefaultTextBoxStyle}" KeyDown="ContentSearchBox_KeyDown"/>
+                        <Button x:Name="ContentSearchButton" Grid.Column="1" Content="Search" Style="{DynamicResource DefaultButtonStyle}" Padding="12,4" Margin="8,0,0,0" Click="ContentSearchButton_Click"/>
+                        <ComboBox x:Name="ContentSortComboBox" Grid.Column="2" Style="{DynamicResource DefaultComboBoxStyle}" Margin="8,0,0,0" SelectedIndex="0" SelectionChanged="ContentFilter_Changed">
+                            <ComboBoxItem Content="Relevance" Tag="relevance"/>
+                            <ComboBoxItem Content="Downloads" Tag="downloads"/>
+                            <ComboBoxItem Content="Newest" Tag="newest"/>
+                            <ComboBoxItem Content="Recently Updated" Tag="updated"/>
+                        </ComboBox>
+                        <ComboBox x:Name="ContentInstanceComboBox" Grid.Column="3" Style="{DynamicResource DefaultComboBoxStyle}" MinWidth="180" Margin="8,0,0,0" SelectionChanged="ContentFilter_Changed"/>
+                    </Grid>
+                    <TextBlock x:Name="ContentInfoText" Grid.Row="2" Margin="0,8,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                    <ListBox x:Name="ContentResultsList" Grid.Row="3" Margin="0,8,0,0" Background="Transparent" BorderThickness="0"
+                             HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             VirtualizingPanel.ScrollUnit="Pixel">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="48"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="48" Height="48" CornerRadius="0" Background="{DynamicResource BgSecondaryBrush}">
+                                        <Image Source="{Binding Icon}" Stretch="UniformToFill"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Title}" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            <TextBlock Text="{Binding Author}" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Bottom" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Description}" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                                        <TextBlock Text="{Binding Meta}" FontSize="11" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="{Binding DetailsLabel}" Padding="12,4" Margin="0,0,6,0"
+                                                Visibility="{Binding DetailsVisibility}"
+                                                Style="{DynamicResource DefaultButtonStyle}" Click="ContentDetailsButton_Click" Tag="{Binding}"/>
+                                        <Button Content="{Binding InstallLabel}" Padding="12,4"
+                                                Style="{DynamicResource DefaultButtonStyle}" Click="ContentInstallButton_Click" Tag="{Binding}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                        <Button x:Name="ContentPrevButton" Content="Previous" Style="{DynamicResource DefaultButtonStyle}" Padding="12,4" Click="ContentPrevButton_Click" IsEnabled="False"/>
+                        <TextBlock x:Name="ContentPageText" Text="Page 1" VerticalAlignment="Center" Margin="10,0" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                        <Button x:Name="ContentNextButton" Content="Next" Style="{DynamicResource DefaultButtonStyle}" Padding="12,4" Click="ContentNextButton_Click" IsEnabled="False"/>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+            <TabItem x:Name="SettingsTabItem">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{DynamicResource FgPrimaryBrush}">
+                            <Rectangle.OpacityMask>
+                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/settings.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Rectangle.OpacityMask>
+                        </Rectangle>
+                        <TextBlock Text="{Binding LocalizedSettings}"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <Grid Margin="10" Background="{DynamicResource BgPrimaryBrush}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,20">
+                        <TextBlock Text="{Binding LocalizedSettings}" FontSize="20" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                    </StackPanel>
+                    <Grid Grid.Row="1" SnapsToDevicePixels="True">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="200"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Background="Transparent" CornerRadius="0" Margin="0,0,10,0">
+                            <StackPanel Margin="10">
+                                <Button x:Name="GeneralSettingsButton" Content="{Binding LocalizedGeneral}" 
+                                      HorizontalAlignment="Stretch" Margin="0,0,0,5"
+                                      Style="{DynamicResource SettingsNavButtonStyle}"
+                                      Tag="pack://siteoforigin:,,,/Other/images/icons/general.png"/>
+                                <Button x:Name="AccountsSettingsButton" Content="{Binding LocalizedAccounts}" 
+                                      HorizontalAlignment="Stretch" Margin="0,0,0,5"
+                                      Style="{DynamicResource SettingsNavButtonStyle}"
+                                      Tag="pack://siteoforigin:,,,/Other/images/icons/accounts.png"/>
+                                <Button x:Name="AdvancedSettingsButton" Content="{Binding LocalizedAdvanced}" 
+                                      HorizontalAlignment="Stretch" Margin="0,0,0,5"
+                                      Style="{DynamicResource SettingsNavButtonStyle}"
+                                      Tag="pack://siteoforigin:,,,/Other/images/icons/advanced.png"/>
+                                <Button x:Name="AboutSettingsButton" Content="{Binding LocalizedAbout}" 
+                                      HorizontalAlignment="Stretch" 
+                                      Style="{DynamicResource SettingsNavButtonStyle}"
+                                      Tag="pack://siteoforigin:,,,/Other/images/icons/about.png"/>
+                            </StackPanel>
+                        </Border>
+                        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="SettingsContentPanel" Margin="10">
+                                <StackPanel x:Name="GeneralSettingsPanel" Visibility="Visible">
+                                    <TextBlock Text="{Binding LocalizedGeneralSettings}" FontSize="16" FontWeight="Bold" Margin="0,0,0,15" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,0,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/versions.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedLanguage}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding LocalizedLanguageDesc}" 
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,10"/>
+                                            <ComboBox x:Name="LanguageComboBox" Width="300" HorizontalAlignment="Left" Style="{DynamicResource DefaultComboBoxStyle}">
+                                                <ComboBoxItem Content="English (United States)" Tag="en-US"/>
+                                                <ComboBoxItem Content="Lietuviu (Lithuania)" Tag="lt-LT"/>
+                                                <ComboBoxItem Content="Russkiy (Russia)" Tag="ru-RU"/>
+                                                <ComboBoxItem Content="Polski (Poland)" Tag="pl-PL"/>
+                                                <ComboBoxItem Content="Deutsch (Germany)" Tag="de-DE"/>
+                                                <ComboBoxItem Content="Latviesu (Latvia)" Tag="lv-LV"/>
+                                            </ComboBox>
+                                            <TextBlock Text="{Binding LocalizedLanguageNote}" 
+                                                     FontSize="11" Foreground="{DynamicResource AccentPrimaryBrush}" Margin="0,10,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/resourcepacks.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedTheme}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding LocalizedThemeDesc}" 
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,10"/>
+                                            <ComboBox x:Name="ThemeComboBox" Width="300" HorizontalAlignment="Left" Style="{DynamicResource DefaultComboBoxStyle}">
+                                                <ComboBoxItem Content="Arc Dark" Tag="arc"/>
+                                                <ComboBoxItem Content="Dark Prism" Tag="dark_prism"/>
+                                                <ComboBoxItem Content="Light Mode" Tag="light"/>
+                                            </ComboBox>
+                                            <TextBlock Text="{Binding LocalizedThemeNote}"
+                                                     FontSize="11" Foreground="{DynamicResource AccentPrimaryBrush}" Margin="0,10,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,15,0,0">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/resourcepacks.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedAccentColor}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding LocalizedAccentColorDesc}" FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <ComboBox x:Name="AccentComboBox" Width="300" Style="{DynamicResource DefaultComboBoxStyle}"/>
+                                                <TextBox x:Name="AccentHexTextBox" Width="100" Margin="10,0,0,0" Style="{DynamicResource DefaultTextBoxStyle}" VerticalContentAlignment="Center"/>
+                                                <Button x:Name="AccentApplyButton" Content="{Binding LocalizedApply}" Style="{DynamicResource DefaultButtonStyle}" MinWidth="90" Padding="15,0" Margin="10,0,0,0"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,15,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/folder.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedSharedFiles}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding LocalizedSharedFilesDesc}" FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,6" TextWrapping="Wrap"/>
+                                            <CheckBox x:Name="ShareResourcePacksCheckBox" Content="{Binding LocalizedShareResourcePacks}" Margin="0,8,0,2" Foreground="{DynamicResource FgPrimaryBrush}" Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                            <TextBlock Text="{Binding LocalizedShareResourcePacksDesc}" FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,4"/>
+                                            <CheckBox x:Name="ShareShaderPacksCheckBox" Content="{Binding LocalizedShareShaderPacks}" Margin="0,8,0,2" Foreground="{DynamicResource FgPrimaryBrush}" Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                            <TextBlock Text="{Binding LocalizedShareShaderPacksDesc}" FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,4"/>
+                                            <CheckBox x:Name="ShareOptionsCheckBox" Content="{Binding LocalizedShareOptions}" Margin="0,8,0,2" Foreground="{DynamicResource FgPrimaryBrush}" Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                            <TextBlock Text="{Binding LocalizedShareOptionsDesc}" FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,4"/>
+                                            <CheckBox x:Name="ShareServersCheckBox" Content="{Binding LocalizedShareServers}" Margin="0,8,0,2" Foreground="{DynamicResource FgPrimaryBrush}" Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                            <TextBlock Text="{Binding LocalizedShareServersDesc}" FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,4"/>
+                                            <CheckBox x:Name="ShareScreenshotsCheckBox" Content="{Binding LocalizedShareScreenshots}" Margin="0,8,0,2" Foreground="{DynamicResource FgPrimaryBrush}" Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                            <TextBlock Text="{Binding LocalizedShareScreenshotsDesc}" FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,4"/>
+                                            <WrapPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                                <Button x:Name="SharedApplyButton" Style="{DynamicResource DefaultButtonStyle}" MinHeight="35" MinWidth="160" Padding="15,8" Margin="0,0,10,5">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                            <Rectangle.OpacityMask>
+                                                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/refresh.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                            </Rectangle.OpacityMask>
+                                                        </Rectangle>
+                                                        <TextBlock Text="{Binding LocalizedSharedApplyAll}"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button x:Name="SharedOpenButton" Style="{DynamicResource DefaultButtonStyle}" MinHeight="35" MinWidth="160" Padding="15,8" Margin="0,0,0,5">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                            <Rectangle.OpacityMask>
+                                                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/folder.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                            </Rectangle.OpacityMask>
+                                                        </Rectangle>
+                                                        <TextBlock Text="{Binding LocalizedOpenSharedFolder}"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            </WrapPanel>
+                                            <TextBlock x:Name="SharedStatusText" FontSize="11" Foreground="{DynamicResource AccentPrimaryBrush}" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel x:Name="AccountsSettingsPanel" Visibility="Collapsed">
+                                    <TextBlock Text="{Binding LocalizedAccountManagement}" FontSize="16" FontWeight="Bold" Margin="0,0,0,15" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,0,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/accounts.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedMinecraftAccounts}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding LocalizedMinecraftAccountsDesc}" 
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,15"/>
+                                            <ListBox x:Name="AccountsListBox" Height="200" Margin="0,0,0,15" Style="{DynamicResource DefaultListBoxStyle}">
+                                                <ListBox.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid Margin="5">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding Username}" FontWeight="Bold" Width="120" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                                                <TextBlock Text="{Binding Type}" Width="80" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                                                <Button Margin="0,0,5,0" Padding="10,4" Style="{DynamicResource DefaultButtonStyle}" 
+                                                                        Tag="{Binding}" Click="SelectAccount_Click">
+                                                                    <StackPanel Orientation="Horizontal">
+                                                                        <Rectangle Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                                            <Rectangle.OpacityMask>
+                                                                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/select.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                                            </Rectangle.OpacityMask>
+                                                                        </Rectangle>
+                                                                        <TextBlock Text="{Binding LocalizedSelect, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                                                    </StackPanel>
+                                                                </Button>
+                                                                <Button Padding="10,4" Style="{DynamicResource DefaultButtonStyle}"
+                                                                        Tag="{Binding}" Click="RemoveAccount_Click">
+                                                                    <StackPanel Orientation="Horizontal">
+                                                                        <Rectangle Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                                            <Rectangle.OpacityMask>
+                                                                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/remove.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                                            </Rectangle.OpacityMask>
+                                                                        </Rectangle>
+                                                                        <TextBlock Text="{Binding LocalizedRemove, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                                                    </StackPanel>
+                                                                </Button>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ListBox.ItemTemplate>
+                                            </ListBox>
+                                            <WrapPanel Orientation="Horizontal">
+                                                <Button x:Name="AddMicrosoftAccountButton" Style="{DynamicResource DefaultButtonStyle}" MinHeight="35" MinWidth="180" Padding="15,8" Margin="0,0,10,5">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                            <Rectangle.OpacityMask>
+                                                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/microsoft.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                            </Rectangle.OpacityMask>
+                                                        </Rectangle>
+                                                        <TextBlock Text="{Binding LocalizedAddMicrosoftAccount, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button x:Name="AddOfflineAccountButton" Style="{DynamicResource DefaultButtonStyle}" MinHeight="35" MinWidth="180" Padding="15,8" Margin="0,0,0,5">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                            <Rectangle.OpacityMask>
+                                                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/offline.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                            </Rectangle.OpacityMask>
+                                                        </Rectangle>
+                                                        <TextBlock Text="{Binding LocalizedAddOfflineAccount, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,0,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{DynamicResource FgPrimaryBrush}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/accounts.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedSkinPreview}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding LocalizedSkinPreviewDesc}" 
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,15"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Margin="0,0,20,0" HorizontalAlignment="Center">
+                                                    <olcontrols:SkinViewer3D x:Name="SkinBodyViewer" Width="180" Height="280" Cursor="SizeWE"/>
+                                                    <Image x:Name="SkinBodyImage" Width="64" Height="128" RenderOptions.BitmapScalingMode="NearestNeighbor" Visibility="Collapsed"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1">
+                                                    <TextBlock x:Name="SkinInfoText" Text="Select an account to view skin" FontSize="12" 
+                                                             Foreground="{DynamicResource FgSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,15"/>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                        <Button x:Name="ChangeSkinButton" Style="{DynamicResource DefaultButtonStyle}" MinHeight="30" HorizontalAlignment="Left" Padding="15,5" Margin="0,0,10,0">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                                    <Rectangle.OpacityMask>
+                                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/add.png" Stretch="Uniform"/>
+                                                                    </Rectangle.OpacityMask>
+                                                                </Rectangle>
+                                                                <TextBlock Text="{Binding LocalizedUploadSkin, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                                            </StackPanel>
+                                                        </Button>
+                                                        <Button x:Name="ResetSkinButton" Style="{DynamicResource DefaultButtonStyle}" MinHeight="30" HorizontalAlignment="Left" Padding="15,5">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                                    <Rectangle.OpacityMask>
+                                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/refresh.png" Stretch="Uniform"/>
+                                                                    </Rectangle.OpacityMask>
+                                                                </Rectangle>
+                                                                <TextBlock Text="{Binding LocalizedResetSkin, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                                            </StackPanel>
+                                                        </Button>
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                                        <TextBlock Text="{Binding LocalizedModel}" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                                        <RadioButton x:Name="SkinModelSteve" Content="{Binding LocalizedSteveClassic}" GroupName="SkinModel" IsChecked="True" 
+                                                                   Foreground="{DynamicResource FgPrimaryBrush}" Margin="0,0,15,0"/>
+                                                        <RadioButton x:Name="SkinModelAlex" Content="{Binding LocalizedAlexSlim}" GroupName="SkinModel" 
+                                                                   Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                                        <TextBlock Text="{Binding LocalizedCape}" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                                        <ComboBox x:Name="CapeComboBox" Width="200" Style="{DynamicResource DefaultComboBoxStyle}" IsEnabled="False"/>
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                                        <Button x:Name="SaveSkinButton" Style="{DynamicResource DefaultButtonStyle}" MinHeight="30" HorizontalAlignment="Left" Padding="15,5" IsEnabled="False">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                                    <Rectangle.OpacityMask>
+                                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/download.png" Stretch="Uniform"/>
+                                                                    </Rectangle.OpacityMask>
+                                                                </Rectangle>
+                                                                <TextBlock Text="{Binding LocalizedSaveSkin}"/>
+                                                            </StackPanel>
+                                                        </Button>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel x:Name="AdvancedSettingsPanel" Visibility="Collapsed">
+                                    <TextBlock Text="{Binding LocalizedAdvancedSettings}" FontSize="16" FontWeight="Bold" Margin="0,0,0,15" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,0,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/game.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedDiscordRichPresence}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <CheckBox x:Name="DiscordRpcCheckBox" Content="{Binding LocalizedEnableDiscordRpc}" 
+                                                    Margin="0,0,0,10" Foreground="{DynamicResource FgPrimaryBrush}"
+                                                    Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                            <TextBlock Text="{Binding LocalizedDiscordRpcDesc}" 
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,0,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/delete.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedTelemetry}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <CheckBox x:Name="DeleteTelemetryCheckBox" Content="{Binding LocalizedDeleteTelemetryFiles}" 
+                                                    Margin="0,0,0,10" Foreground="{DynamicResource FgPrimaryBrush}"
+                                                    Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                            <TextBlock Text="{Binding LocalizedTelemetryDesc}"
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,0,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/advanced.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedTitleBar}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <CheckBox x:Name="ModernTitleBarCheckBox" Content="{Binding LocalizedModernTitleBar}"
+                                                    Margin="0,0,0,10" Foreground="{DynamicResource FgPrimaryBrush}"
+                                                    Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                            <TextBlock Text="{Binding LocalizedModernTitleBarDesc}" TextWrapping="Wrap"
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,0,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/plugin.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedPlugins}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding LocalizedPluginsDesc}"  
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,15"/>
+                                            <ListBox x:Name="PluginsListBox" Height="150" Margin="0,0,0,15" Style="{DynamicResource DefaultListBoxStyle}">
+                                                <ListBox.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel Orientation="Horizontal" Margin="5">
+                                                            <TextBlock Text="{Binding Path, Converter={StaticResource FileNameConverter}}" 
+                                                                     FontWeight="Bold" Width="200" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                                            <TextBlock Text="{Binding IsEnabled, StringFormat='Enabled: {0}'}" 
+                                                                     Width="100" FontSize="10" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </ListBox.ItemTemplate>
+                                            </ListBox>
+                                            <WrapPanel Orientation="Horizontal">
+                                                <Button x:Name="AddPluginButton" Style="{DynamicResource DefaultButtonStyle}" MinHeight="35" MinWidth="140" Padding="15,8" Margin="0,0,10,5">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                            <Rectangle.OpacityMask>
+                                                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/add.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                            </Rectangle.OpacityMask>
+                                                        </Rectangle>
+                                                        <TextBlock Text="{Binding LocalizedAddPlugin, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button x:Name="RefreshPluginsButton" Style="{DynamicResource DefaultButtonStyle}" MinHeight="35" MinWidth="120" Padding="15,8" Margin="0,0,0,5">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                            <Rectangle.OpacityMask>
+                                                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/refresh.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                            </Rectangle.OpacityMask>
+                                                        </Rectangle>
+                                                        <TextBlock Text="{Binding LocalizedRefresh, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/details.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedDebugMode}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <CheckBox x:Name="DebugModeCheckBox" Content="{Binding LocalizedEnableDebugMode}" 
+                                                    Margin="0,0,0,10" Foreground="{DynamicResource FgPrimaryBrush}"
+                                                    Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                            <TextBlock Text="{Binding LocalizedDebugModeDesc}" 
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,15"/>
+                                            <TextBox x:Name="DebugInfoTextBox" Height="100" IsReadOnly="True" 
+                                                   FontFamily="Consolas" FontSize="10" Visibility="Collapsed" Style="{DynamicResource DefaultTextBoxStyle}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,0,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/game.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedRustMinecraftTitle}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <CheckBox x:Name="RustMinecraftCheckBox" Content="{Binding LocalizedEnableRustMinecraft}"
+                                                    Margin="0,0,0,10" Foreground="{DynamicResource FgPrimaryBrush}"
+                                                    Style="{StaticResource RustToggleSwitchStyle}"/>
+                                            <TextBlock Text="{Binding LocalizedRustMinecraftDesc}"
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,0,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/game.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedGpuSettings}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <CheckBox x:Name="UseDiscreteGpuCheckBox" Content="{Binding LocalizedForceDiscreteGpu}" 
+                                                    Margin="0,0,0,10" Foreground="{DynamicResource FgPrimaryBrush}"
+                                                    Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                            <TextBlock Text="{Binding LocalizedGpuDesc}" 
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,0,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/game.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedGameBarTitle}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <CheckBox x:Name="SuppressGameBarCheckBox" Content="{Binding LocalizedGameBarEnable}" Margin="0,0,0,10" Foreground="{DynamicResource FgPrimaryBrush}" Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                            <TextBlock Text="{Binding LocalizedGameBarDesc}" FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/news.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedNewsBrowser}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding LocalizedNewsBrowserDesc}" 
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,10"/>
+                                            <ComboBox x:Name="NewsBrowserComboBox" Width="300" HorizontalAlignment="Left" Style="{DynamicResource DefaultComboBoxStyle}">
+                                                <ComboBoxItem Content="WebView2 (Chromium)" Tag="webview2"/>
+                                                <ComboBoxItem Content="Internet Explorer" Tag="ie"/>
+                                                <ComboBoxItem Content="Native renderer" Tag="native"/>
+                                            </ComboBox>
+                                            <TextBlock Text="{Binding LocalizedNewsBrowserNote}" 
+                                                     FontSize="11" Foreground="{DynamicResource AccentPrimaryBrush}" Margin="0,10,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,0,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/versions.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedVersionTypes}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding LocalizedVersionTypesDesc}" FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                            <WrapPanel Orientation="Horizontal" Margin="0">
+                                                <CheckBox x:Name="SettingsSnapshotsCheckBox" Content="{Binding LocalizedShowSnapshots}" Margin="0,0,15,5" Foreground="{DynamicResource FgPrimaryBrush}" Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                                <CheckBox x:Name="SettingsBetasCheckBox" Content="{Binding LocalizedShowBetas}" Margin="0,0,15,5" Foreground="{DynamicResource FgPrimaryBrush}" Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                                <CheckBox x:Name="SettingsAlphasCheckBox" Content="{Binding LocalizedShowAlphas}" Margin="0,0,15,5" Foreground="{DynamicResource FgPrimaryBrush}" Style="{DynamicResource ModernToggleSwitchStyle}"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,0,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/server.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedProxy}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding LocalizedProxyDesc}" FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBox x:Name="ProxyTextBox" Width="300" Style="{DynamicResource DefaultTextBoxStyle}" VerticalContentAlignment="Center"/>
+                                                <Button x:Name="ProxySaveButton" Content="{Binding LocalizedApply}" Style="{DynamicResource DefaultButtonStyle}" Padding="15,5" Margin="10,0,0,0"/>
+                                                <Button x:Name="ProxyTestButton" Content="{Binding LocalizedTest}" Style="{DynamicResource DefaultButtonStyle}" Padding="15,5" Margin="10,0,0,0"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="ProxyStatusText" FontSize="11" Foreground="{DynamicResource AccentPrimaryBrush}" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,0,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/folder.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedExternalPrograms}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding LocalizedExternalProgramsDesc}" FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                            <TextBlock Text="{Binding LocalizedCustomBrowser}" FontSize="12" Foreground="{DynamicResource FgPrimaryBrush}" Margin="0,0,0,5"/>
+                                            <TextBox x:Name="CustomBrowserTextBox" Width="400" HorizontalAlignment="Left" Style="{DynamicResource DefaultTextBoxStyle}" Margin="0,0,0,10"/>
+                                            <TextBlock Text="{Binding LocalizedCustomEditor}" FontSize="12" Foreground="{DynamicResource FgPrimaryBrush}" Margin="0,0,0,5"/>
+                                            <TextBox x:Name="CustomEditorTextBox" Width="400" HorizontalAlignment="Left" Style="{DynamicResource DefaultTextBoxStyle}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15" Margin="0,0,0,15">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Rectangle Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                    <Rectangle.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/game.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Rectangle.OpacityMask>
+                                                </Rectangle>
+                                                <TextBlock Text="{Binding LocalizedJavaInstallation}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding LocalizedJavaInstallationDesc}"
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,15" TextWrapping="Wrap"/>
+                                            <CheckBox x:Name="JavaArchitectureCheckBox" Content="{Binding LocalizedJava32Bit}"
+                                                      Margin="0,0,0,4"/>
+                                            <TextBlock Text="{Binding LocalizedJava32BitDesc}"
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,15"/>
+                                            <ItemsControl x:Name="JavaVersionsItemsControl">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border Background="{DynamicResource BgSecondaryBrush}" CornerRadius="0" Padding="12,8" Margin="0,0,0,8">
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding Label}" FontWeight="Bold" FontSize="13" Foreground="{DynamicResource FgPrimaryBrush}"/>
+                                                                    <TextBlock Text="{Binding Status}" FontSize="11" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,2,0,0"/>
+                                                                </StackPanel>
+                                                                <Button Grid.Column="1" Content="{Binding InstallButtonText}" Padding="12,5" Margin="8,0,0,0"
+                                                                        Style="{DynamicResource DefaultButtonStyle}" Click="InstallJavaButton_Click" Tag="{Binding Version}"
+                                                                        Visibility="{Binding ShowInstall, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                                <Button Grid.Column="2" Content="{Binding UninstallButtonText}" Padding="12,5" Margin="8,0,0,0"
+                                                                        Style="{DynamicResource DefaultButtonStyle}" Click="UninstallJavaButton_Click" Tag="{Binding Version}"
+                                                                        Visibility="{Binding ShowUninstall, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                            </Grid>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel x:Name="AboutSettingsPanel" Visibility="Collapsed">
+                                    <Border Background="Transparent" CornerRadius="0" Padding="15">
+                                        <StackPanel>
+                                            <Image Source="pack://siteoforigin:,,,/Other/images/orange.png" Width="64" Height="64" HorizontalAlignment="Center" Margin="0,0,0,15"/>
+                                            <TextBlock Text="OrangLauncher" FontSize="18" FontWeight="Bold" Margin="0,0,0,10" Foreground="{DynamicResource FgPrimaryBrush}" HorizontalAlignment="Center"/>
+                                            <TextBlock Text="{Binding LocalizedAboutVersion}" FontSize="12" Margin="0,0,0,5" Foreground="{DynamicResource FgPrimaryBrush}" HorizontalAlignment="Center"/>
+                                            <TextBlock Text="{Binding LocalizedAboutDesc}" 
+                                                     FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,20" TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center"/>
+                                            <TextBlock Text="{Binding LocalizedDevelopedBy}" FontSize="12" Margin="0,0,0,15" Foreground="{DynamicResource FgPrimaryBrush}" HorizontalAlignment="Center"/>
+                                            <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                                <Button x:Name="CheckUpdatesButton" Style="{DynamicResource DefaultButtonStyle}" MinHeight="35" MinWidth="160" Padding="15,8" Margin="0,0,10,5">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                            <Rectangle.OpacityMask>
+                                                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/update.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                            </Rectangle.OpacityMask>
+                                                        </Rectangle>
+                                                        <TextBlock Text="{Binding LocalizedCheckForUpdates, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button x:Name="OpenGitHubButton" Style="{DynamicResource DefaultButtonStyle}" MinHeight="35" MinWidth="160" Padding="15,8" Margin="0,0,0,5">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Rectangle Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}">
+                                                            <Rectangle.OpacityMask>
+                                                                <ImageBrush ImageSource="pack://siteoforigin:,,,/Other/images/icons/github.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                            </Rectangle.OpacityMask>
+                                                        </Rectangle>
+                                                        <TextBlock Text="{Binding LocalizedViewOnGitHub, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+                </Grid>
+            </TabItem>
+        </TabControl>
+        <Border Grid.Row="2" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource BgSecondaryBrush}" SnapsToDevicePixels="True">
+            <Grid Margin="10" SnapsToDevicePixels="True">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Vertical" VerticalAlignment="Center">
+                    <Label Content="{Binding LocalizedProfile}" Style="{DynamicResource HeaderLabelStyle}"/>
+                    <ComboBox x:Name="ProfileComboBox" Width="200" Margin="0,5,0,0" 
+                            SelectedIndex="0" Style="{DynamicResource DefaultComboBoxStyle}">
+                        <ComboBoxItem Content="Loading profiles..."/>
+                    </ComboBox>
+                    <Button x:Name="ManageAccountsButton" Content="{Binding LocalizedManageAccounts}" Margin="0,5,0,0" 
+                          Padding="10,5" Style="{DynamicResource DefaultButtonStyle}" Click="ManageAccountsButton_Click"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Vertical" HorizontalAlignment="Center" 
+                          VerticalAlignment="Center">
+                    <Label x:Name="GameProfileTitleLabel" Content="{Binding LocalizedGameProfilesTitle}" 
+                         Style="{DynamicResource HeaderLabelStyle}" HorizontalAlignment="Center"/>
+                    <Label x:Name="GameProfileInfoLabel" Content="{Binding GameProfileInfo}" 
+                         HorizontalAlignment="Center" Margin="0,5,0,10" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                    <Button x:Name="PlayButton" Content="{Binding LocalizedPlay}" 
+                          Style="{DynamicResource PlayButtonStyle}" HorizontalAlignment="Center" Height="56" Width="217" Click="PlayButton_Click"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Vertical" VerticalAlignment="Center" 
+                          HorizontalAlignment="Right">
+                    <ComboBox x:Name="GameProfileComboBox" Width="250" Margin="0,0,0,5" 
+                            SelectedIndex="0" Style="{DynamicResource DefaultComboBoxStyle}">
+                        <ComboBoxItem Content="Loading game profiles..."/>
+                    </ComboBox>
+                    <Label x:Name="StatusLabel" Content="{Binding StatusText}" 
+                         Style="{DynamicResource NewsLabelStyle}" HorizontalAlignment="Right"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
