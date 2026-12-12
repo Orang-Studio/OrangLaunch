@@ -262,7 +262,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           pip install --no-cache-dir -r requirements.txt
-          pip install --no-cache-dir nuitka
+          pip install --no-cache-dir nuitka imageio
 
       - name: Build with Nuitka (macOS ${{ matrix.arch_tag }})
         run: |
