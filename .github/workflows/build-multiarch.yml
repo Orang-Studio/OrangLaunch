@@ -21,7 +21,7 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - id: ver
         run: |
           VERSION=$(grep '^CURRENT_VERSION' launcher.py | sed 's/.*"\(.*\)"/\1/')
@@ -41,10 +41,10 @@ jobs:
             deb_arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -123,7 +123,7 @@ jobs:
           rm -rf "${RPM_TOP}"
           ls -la dist/release
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: oranglauncher-linux-${{ matrix.arch_tag }}
           path: dist/release/*
@@ -141,7 +141,7 @@ jobs:
             arch_tag: riscv64
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install packaging tools
         run: |
@@ -177,7 +177,7 @@ jobs:
           tar -czf "dist/release/launcher_${{ matrix.arch_tag }}_linux_${VERSION}.tar.gz" -C "${STAGE}" .
           rm -rf "${STAGE}"
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: oranglauncher-linux-${{ matrix.arch_tag }}
           path: dist/release/*
@@ -187,7 +187,7 @@ jobs:
     needs: extract-version
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Build FreeBSD x64 .pkg in FreeBSD VM
         uses: vmactions/freebsd-vm@v1
@@ -226,7 +226,7 @@ jobs:
             rm -rf "${STAGE}"
             ls -la dist/freebsd
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: oranglauncher-freebsd-x64
           path: dist/freebsd/*
@@ -248,10 +248,10 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -289,7 +289,7 @@ jobs:
             --out-dir dist/macos
           ls -la dist/macos
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: oranglauncher-macos-${{ matrix.arch_tag }}
           path: |
@@ -303,7 +303,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download all built artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
