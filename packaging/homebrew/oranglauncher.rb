@@ -78,7 +78,7 @@ class Oranglauncher < Formula
         Terminal=false
         Categories=Game;
         Keywords=Minecraft;Launcher;Modrinth;MrPack;
-        MimeType=application/x-mrpack;application/zip;
+        MimeType=application/x-modrinth-modpack+zip;application/x-orangpack;
         StartupNotify=true
         StartupWMClass=oranglauncher
       EOS
@@ -86,7 +86,7 @@ class Oranglauncher < Formula
       (share/"mime/packages/oranglauncher.xml").write <<~EOS
         <?xml version="1.0" encoding="UTF-8"?>
         <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
-          <mime-type type="application/x-mrpack">
+          <mime-type type="application/x-modrinth-modpack+zip">
             <comment>Modrinth Modpack</comment>
             <comment xml:lang="lt">Modrinth modpaketas</comment>
             <icon name="oranglauncher"/>

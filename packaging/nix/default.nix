@@ -131,7 +131,7 @@ stdenv.mkDerivation rec {
       icon = "oranglauncher";
       categories = [ "Game" ];
       keywords = [ "Minecraft" "Launcher" "Modrinth" "MrPack" ];
-      mimeTypes = [ "application/x-mrpack" "application/zip" ];
+      mimeTypes = [ "application/x-modrinth-modpack+zip" "application/x-orangpack" ];
       startupWMClass = "oranglauncher";
     })
   ];

@@ -52,7 +52,6 @@ namespace OrangLauncher.Managers
         private static Version ParseVersion(string versionString)
         {
             if (string.IsNullOrWhiteSpace(versionString)) return new Version(0, 0, 0);
-            // old tags look like Win-9.0.0 or 9.0.0-Linux, skip anything before the first digit
             var s = new string(versionString.SkipWhile(c => !char.IsDigit(c)).ToArray());
             var parts = s.Split(new[] { '.', '-' }, StringSplitOptions.RemoveEmptyEntries);
             int major = 0, minor = 0, patch = 0;
@@ -73,7 +72,6 @@ namespace OrangLauncher.Managers
                 using var client = new HttpClient();
                 client.DefaultRequestHeaders.Add("User-Agent", "OrangLauncher/" + CurrentVersion);
                 client.DefaultRequestHeaders.Add("Accept", "application/vnd.github.v3+json");
-                // pick the newest release that actually has a windows installer in it
                 var apiUrl = $"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=30";
                 var response = await client.GetStringAsync(apiUrl);
                 using var doc = JsonDocument.Parse(response);

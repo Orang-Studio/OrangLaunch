@@ -31,7 +31,7 @@
   </categories>
   <provides>
     <binary>oranglauncher</binary>
-    <mediatype>application/x-mrpack</mediatype>
+    <mediatype>application/x-modrinth-modpack+zip</mediatype>
   </provides>
   <supports>
     <control>pointing</control>

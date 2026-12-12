@@ -785,7 +785,6 @@ def check_for_updates():
                             download_url = asset["browser_download_url"]
                             break
 
-                # no file for this platform in the release yet, so no update
                 if download_url:
                     return True, latest_version, download_url, data.get("body", "")
         return False, CURRENT_VERSION, None, None
@@ -7755,6 +7754,93 @@ def terminal_main():
         print(f"[ERROR] Terminal mode error: {e}")
         traceback.print_exc()
         sys.exit(1)
+
+def _system_desktop_file():
+    for base in ("/usr/share/applications", "/usr/local/share/applications", "/var/lib/flatpak/exports/share/applications"):
+        candidate = Path(base) / "oranglauncher.desktop"
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _launcher_exec_command():
+    wrapper = shutil.which("oranglauncher")
+    if wrapper:
+        return f'"{wrapper}" %f'
+    if getattr(sys, "frozen", False) or "__compiled__" in globals():
+        return f'"{Path(sys.executable).resolve()}" %f'
+    return f'"{sys.executable}" "{Path(__file__).resolve()}" %f'
+
+
+def _launcher_icon():
+    for base in ("/usr/share/icons", "/usr/local/share/icons", str(Path.home() / ".local/share/icons")):
+        if (Path(base) / "hicolor/256x256/apps/oranglauncher.png").exists():
+            return "oranglauncher"
+    wrapper = shutil.which("oranglauncher")
+    if wrapper:
+        installed = Path(wrapper).resolve().parent / "oranglauncher/images/orange.png"
+        if installed.exists():
+            return str(installed)
+    return find_resource("oranglauncher/images/orange.png") or "oranglauncher"
+
+
+def _register_mrpack_association():
+    if os.environ.get("FLATPAK_ID"):
+        return
+    try:
+        home = Path.home()
+        apps_dir = home / ".local/share/applications"
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        desktop_file = apps_dir / "oranglauncher.desktop"
+        if _system_desktop_file() is not None:
+            if desktop_file.exists():
+                with contextlib.suppress(Exception):
+                    desktop_file.unlink()
+                    subprocess.run(["update-desktop-database", str(apps_dir)], check=False, capture_output=True)
+            return
+        desktop = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=OrangLauncher\n"
+            "Comment=Modular Minecraft launcher\n"
+            f"Exec={_launcher_exec_command()}\n"
+            f"Icon={_launcher_icon()}\n"
+            "Terminal=false\n"
+            "Categories=Game;\n"
+            "StartupWMClass=oranglauncher\n"
+            "MimeType=application/x-modrinth-modpack+zip;application/x-orangpack;\n"
+        )
+        if not desktop_file.exists() or desktop_file.read_text() != desktop:
+            desktop_file.write_text(desktop)
+            subprocess.run(["update-desktop-database", str(apps_dir)], check=False, capture_output=True)
+        mime_dir = home / ".local/share/mime/packages"
+        mime_dir.mkdir(parents=True, exist_ok=True)
+        mime_types = {
+            "oranglauncher-mrpack.xml": ("application/x-modrinth-modpack+zip", "Modrinth Modpack", "*.mrpack"),
+            "oranglauncher-orangpack.xml": ("application/x-orangpack", "OrangLauncher Modpack", "*.orangpack"),
+        }
+        changed = False
+        for fname, (mtype, comment, glob) in mime_types.items():
+            xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">\n'
+                f'  <mime-type type="{mtype}">\n'
+                f'    <comment>{comment}</comment>\n'
+                f'    <glob pattern="{glob}"/>\n'
+                '  </mime-type>\n'
+                '</mime-info>\n'
+            )
+            f = mime_dir / fname
+            if not f.exists() or f.read_text() != xml:
+                f.write_text(xml)
+                changed = True
+        if changed:
+            subprocess.run(["update-mime-database", str(home / ".local/share/mime")], check=False, capture_output=True)
+        for mtype, _, _ in mime_types.values():
+            subprocess.run(["xdg-mime", "default", "oranglauncher.desktop", mtype], check=False, capture_output=True)
+    except Exception as e:
+        print(f"[setup] desktop entry setup failed: {e}")
+
 
 QT_ACTIVE = [False]
 _QT_MAIN_THREAD: List[Any] = [None]
@@ -16878,6 +16964,8 @@ def main():
             if not arg.startswith('-') and (arg.endswith('.mrpack') or arg.endswith('.zip') or arg.endswith('.orangpack') or arg.endswith('.hpack')):
                 open_file_arg = arg
                 break
+        if platform.system() == "Linux":
+            _register_mrpack_association()
         sys.exit(qt_main(open_file_arg))
     except KeyboardInterrupt:
         print("\\cya :>")

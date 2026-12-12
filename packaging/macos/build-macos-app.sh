@@ -115,7 +115,6 @@ mkdir -p "${OUT_DIR}"
 APP_DIR="${OUT_DIR}/OrangLauncher.app"
 rm -rf "${APP_DIR}"
 if [ "${MODE}" = "bundle" ]; then
-  # Nuitka-built .app, Qt WebEngine only works from inside a real bundle
   cp -a "${APP_BUNDLE}" "${APP_DIR}"
 else
 mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"

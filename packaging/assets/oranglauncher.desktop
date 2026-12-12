@@ -11,6 +11,6 @@ Icon=oranglauncher
 Terminal=false
 Categories=Game;
 Keywords=Minecraft;Launcher;Modrinth;MrPack;
-MimeType=application/x-mrpack;application/zip;
+MimeType=application/x-modrinth-modpack+zip;application/x-orangpack;
 StartupNotify=true
 StartupWMClass=oranglauncher

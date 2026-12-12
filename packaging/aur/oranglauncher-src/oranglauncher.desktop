@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=OrangLauncher
+GenericName=Minecraft Launcher
+GenericName[en]=Minecraft Launcher
+GenericName[lt]=Minecraft paleidiklis
+Comment=Modular Minecraft launcher with modpack and profile management
+Comment[lt]=Modulinis Minecraft paleidiklis su modpaketais ir profiliais
+Exec=oranglauncher %f
+Icon=oranglauncher
+Terminal=false
+Categories=Game;
+Keywords=Minecraft;Launcher;Modrinth;MrPack;
+MimeType=application/x-modrinth-modpack+zip;application/x-orangpack;
+StartupNotify=true
+StartupWMClass=oranglauncher

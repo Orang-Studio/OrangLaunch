@@ -84,13 +84,13 @@ EOF
 		"OrangLauncher" \
 		"oranglauncher" \
 		"Game;" \
-		"GenericName=Minecraft Launcher\nMimeType=application/x-mrpack;application/zip;\nStartupWMClass=oranglauncher"
+		"GenericName=Minecraft Launcher\nMimeType=application/x-modrinth-modpack+zip;application/x-orangpack;\nStartupWMClass=oranglauncher"
 
 	dodir /usr/share/mime/packages
 	cat <<'EOF' > "${ED}/usr/share/mime/packages/oranglauncher.xml" || die
 <?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
-  <mime-type type="application/x-mrpack">
+  <mime-type type="application/x-modrinth-modpack+zip">
     <comment>Modrinth Modpack</comment>
     <comment xml:lang="lt">Modrinth modpaketas</comment>
     <icon name="oranglauncher"/>
