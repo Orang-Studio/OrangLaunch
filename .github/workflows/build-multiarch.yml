@@ -327,4 +327,12 @@ jobs:
               --title "OrangLauncher ${VERSION}" \
               --generate-notes
           fi
-          gh release upload "${TAG}" "${files[@]}" --repo "${REPO}" --clobber
+          # don't replace assets Binary already uploaded, AUR checksums point at them
+          existing=$(gh release view "${TAG}" --repo "${REPO}" --json assets -q '.assets[].name')
+          new=()
+          for f in "${files[@]}"; do
+            grep -qxF "$(basename "$f")" <<<"${existing}" || new+=("$f")
+          done
+          if [ ${#new[@]} -gt 0 ]; then
+            gh release upload "${TAG}" "${new[@]}" --repo "${REPO}"
+          fi
