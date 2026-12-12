@@ -7,14 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: "Upload built artifacts to GitHub Release (<version>-Linux / <version>-FreeBSD)"
+        description: "Upload built files to the GitHub release for this version"
         type: boolean
         default: false
-  push:
-    tags:
-      - '*-Linux'
-      - '*-FreeBSD'
-      - '*-macOS'
 
 permissions:
   contents: write
@@ -200,7 +195,9 @@ jobs:
         with:
           usesh: true
           prepare: |
-            pkg install -y python311 py311-pip
+            pkg install -y python3
+            PY=$(python3 -c 'import sys; print("py%d%d" % sys.version_info[:2])')
+            pkg install -y "${PY}-pip"
           run: |
             VERSION="${{ needs.extract-version.outputs.version }}"
             mkdir -p dist/freebsd
@@ -208,14 +205,14 @@ jobs:
               --version "${VERSION}" \
               --arch amd64 \
               --mode source \
-              --python /usr/local/bin/python3.11 \
+              --python /usr/local/bin/python3 \
               --out-dir dist/freebsd
 
             STAGE="$(mktemp -d)"
             mkdir -p "${STAGE}/vendor"
             cp launcher.py "${STAGE}/launcher.py"
             cp -R oranglauncher "${STAGE}/oranglauncher"
-            /usr/local/bin/python3.11 -m pip install --no-deps --no-compile --target "${STAGE}/vendor" minecraft_launcher_lib
+            /usr/local/bin/python3 -m pip install --no-deps --no-compile --target "${STAGE}/vendor" minecraft_launcher_lib
             cat <<'EOF' > "${STAGE}/launcher.bin"
             #!/bin/sh
             set -eu
@@ -223,7 +220,7 @@ jobs:
             if [ -d "${HERE}/vendor" ]; then
               export PYTHONPATH="${HERE}/vendor${PYTHONPATH:+:${PYTHONPATH}}"
             fi
-            exec /usr/local/bin/python3.11 "${HERE}/launcher.py" "$@"
+            exec /usr/local/bin/python3 "${HERE}/launcher.py" "$@"
             EOF
             chmod 0755 "${STAGE}/launcher.bin"
             tar -czf "dist/freebsd/launcher_x64_freebsd_${VERSION}.tar.gz" -C "${STAGE}" .
@@ -303,7 +300,7 @@ jobs:
 
   publish-release:
     needs: [extract-version, linux-native, linux-debian-source-arches, freebsd-x64, macos-native]
-    if: ${{ always() && needs.extract-version.result == 'success' && (github.event_name == 'push' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)) }}
+    if: ${{ always() && needs.extract-version.result == 'success' && ((github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)) }}
     runs-on: ubuntu-latest
     steps:
       - name: Download all built artifacts
@@ -317,8 +314,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.extract-version.outputs.version }}
           REPO: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
         run: |
           shopt -s nullglob
           files=(release-assets/*)
@@ -326,14 +321,11 @@ jobs:
             echo "No release assets downloaded."
             exit 1
           fi
-          if [ "${EVENT_NAME}" = "push" ] && [ -n "${REF_NAME}" ]; then
-            TAG="${REF_NAME}"
-          else
-            TAG="${VERSION}-Linux"
-          fi
+          TAG="${VERSION}"
           if ! gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
             gh release create "${TAG}" \
               --repo "${REPO}" \
+              --target "${GITHUB_SHA}" \
               --title "OrangLauncher ${VERSION}" \
               --generate-notes
           fi

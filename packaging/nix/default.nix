@@ -98,7 +98,7 @@ stdenv.mkDerivation rec {
   inherit version;
 
   src = fetchurl {
-    url = "https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}-Linux/launcher_${currentSource.archTag}_linux_${version}.tar.gz";
+    url = "https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}/launcher_${currentSource.archTag}_linux_${version}.tar.gz";
     hash = currentSource.hash;
   };
 

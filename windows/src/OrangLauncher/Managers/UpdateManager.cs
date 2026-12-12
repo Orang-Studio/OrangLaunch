@@ -18,8 +18,6 @@ namespace OrangLauncher.Managers
     {
         private const string GITHUB_OWNER = "Orang-Studio";
         private const string GITHUB_REPO = "OrangLaunch";
-        private const string TAG_PREFIX = "Win-";
-        private const string LEGACY_TAG_SUFFIX = "-Win";
         private static readonly Version CurrentVersion = GetBuildVersion();
         private static Version GetBuildVersion()
         {
@@ -31,13 +29,15 @@ namespace OrangLauncher.Managers
             catch { }
             return new Version(0, 0, 0);
         }
-        private static string? VersionFromWindowsTag(string tag)
+        private static bool HasMsi(JsonElement rel)
         {
-            if (tag.StartsWith(TAG_PREFIX, StringComparison.OrdinalIgnoreCase))
-                return tag.Substring(TAG_PREFIX.Length);
-            if (tag.EndsWith(LEGACY_TAG_SUFFIX, StringComparison.OrdinalIgnoreCase))
-                return tag.Substring(0, tag.Length - LEGACY_TAG_SUFFIX.Length);
-            return null;
+            if (!rel.TryGetProperty("assets", out var assets)) return false;
+            foreach (var asset in assets.EnumerateArray())
+            {
+                var name = asset.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                if (name.EndsWith(".msi", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
         public static event Action<string>? ProgressChanged;
         public static event Action<int>? ProgressPercentChanged;
@@ -52,7 +52,8 @@ namespace OrangLauncher.Managers
         private static Version ParseVersion(string versionString)
         {
             if (string.IsNullOrWhiteSpace(versionString)) return new Version(0, 0, 0);
-            var s = versionString.TrimStart('v', 'V');
+            // old tags look like Win-9.0.0 or 9.0.0-Linux, skip anything before the first digit
+            var s = new string(versionString.SkipWhile(c => !char.IsDigit(c)).ToArray());
             var parts = s.Split(new[] { '.', '-' }, StringSplitOptions.RemoveEmptyEntries);
             int major = 0, minor = 0, patch = 0;
             if (parts.Length > 0) int.TryParse(parts[0], out major);
@@ -72,7 +73,7 @@ namespace OrangLauncher.Managers
                 using var client = new HttpClient();
                 client.DefaultRequestHeaders.Add("User-Agent", "OrangLauncher/" + CurrentVersion);
                 client.DefaultRequestHeaders.Add("Accept", "application/vnd.github.v3+json");
-                // the repo hosts win and linux releases so /releases/latest may point at a linux tag.
+                // pick the newest release that actually has a windows installer in it
                 var apiUrl = $"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=30";
                 var response = await client.GetStringAsync(apiUrl);
                 using var doc = JsonDocument.Parse(response);
@@ -84,9 +85,8 @@ namespace OrangLauncher.Managers
                     if (rel.TryGetProperty("prerelease", out var pre) && pre.GetBoolean()) continue;
                     if (rel.TryGetProperty("draft", out var draft) && draft.GetBoolean()) continue;
                     var tag = rel.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
-                    var verStr = VersionFromWindowsTag(tag);
-                    if (verStr == null) continue;
-                    var ver = ParseVersion(verStr);
+                    if (!HasMsi(rel)) continue;
+                    var ver = ParseVersion(tag);
                     if (!found || ver > bestVersion)
                     {
                         bestVersion = ver;

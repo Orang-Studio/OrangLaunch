@@ -27,7 +27,7 @@ ExclusiveArch:  x86_64 i686 aarch64 riscv64
 %global orang_arch riscv64
 %endif
 
-Source0:        https://github.com/Orang-Studio/OrangLaunch/releases/download/%{version}-Linux/launcher_%{orang_arch}_linux_%{version}.tar.gz
+Source0:        https://github.com/Orang-Studio/OrangLaunch/releases/download/%{version}/launcher_%{orang_arch}_linux_%{version}.tar.gz
 Source1:        https://raw.githubusercontent.com/Orang-Studio/OrangLaunch/%{version}/LICENSE
 Source2:        https://raw.githubusercontent.com/Orang-Studio/OrangLaunch/%{version}/oranglauncher/images/orange.png
 Source3:        https://raw.githubusercontent.com/Orang-Studio/OrangLaunch/%{version}/packaging/assets/oranglauncher.desktop

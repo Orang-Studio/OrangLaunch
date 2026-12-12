@@ -35,20 +35,21 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
           Write-Host "Version: $v"
 
-      - name: Check if release already exists
+      - name: Check if release already has the Windows files
         id: check
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $v = "${{ steps.version.outputs.version }}"
-          gh release view "Win-$v" --repo "${{ github.repository }}" 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            "should_publish=false" >> $env:GITHUB_OUTPUT
-            Write-Host "Release Win-$v already exists - building only, no publish"
-          } else {
+          $existing = @(gh release view "$v" --repo "${{ github.repository }}" --json assets -q '.assets[].name' 2>$null)
+          $missing = @("launcher_x86_win_$v.zip", "launcher_arm64_win_$v.zip", "OrangLauncher-Windows-$v.msi") | Where-Object { $existing -notcontains $_ }
+          if ($missing.Count -gt 0) {
             "should_publish=true" >> $env:GITHUB_OUTPUT
-            Write-Host "Release Win-$v does not exist - will publish"
+            Write-Host "Missing from release ${v}: $($missing -join ', ') - will publish"
+          } else {
+            "should_publish=false" >> $env:GITHUB_OUTPUT
+            Write-Host "Release $v already has the Windows files - building only"
           }
           exit 0
 
@@ -86,22 +87,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $msi = Get-ChildItem wix/installer/bin -Recurse -Filter *.msi | Select-Object -First 1
           if (-not $msi) { throw "MSI not found" }
-          Copy-Item $msi.FullName "OrangLauncher-Windows.msi"
+          Copy-Item $msi.FullName "OrangLauncher-Windows-$v.msi"
 
-      - name: Create GitHub release
+      - name: Upload to GitHub release
         if: steps.check.outputs.should_publish == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $v = "${{ steps.version.outputs.version }}"
-          gh release create "Win-$v" `
-            --repo "${{ github.repository }}" `
-            --title "OrangLauncher $v Windows" `
-            --generate-notes `
-            "launcher_x86_win_$v.zip" `
-            "launcher_arm64_win_$v.zip" `
-            "OrangLauncher-Windows.msi"
+          $repo = "${{ github.repository }}"
+          gh release view "$v" --repo $repo 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create "$v" --repo $repo --target "${{ github.sha }}" --title "OrangLauncher $v" --generate-notes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $existing = @(gh release view "$v" --repo $repo --json assets -q '.assets[].name')
+          $files = @("launcher_x86_win_$v.zip", "launcher_arm64_win_$v.zip", "OrangLauncher-Windows-$v.msi") | Where-Object { $existing -notcontains $_ }
+          if ($files.Count -gt 0) { gh release upload "$v" @files --repo $repo }
+          exit $LASTEXITCODE
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v6
@@ -109,5 +113,5 @@ jobs:
           name: oranglauncher-windows-${{ steps.version.outputs.version }}
           path: |
             windows/launcher_*_win_*.zip
-            windows/OrangLauncher-Windows.msi
+            windows/OrangLauncher-Windows-*.msi
           retention-days: 7

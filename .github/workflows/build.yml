@@ -11,7 +11,6 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
-      aur_version: ${{ steps.check.outputs.aur_version }}
       should_publish: ${{ steps.check.outputs.should_publish }}
     permissions:
       contents: write
@@ -26,20 +25,19 @@ jobs:
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "Version: $VERSION"
 
-      - name: Check AUR version
+      - name: Check if release already has the Linux build
         id: check
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
+          REPO: ${{ github.repository }}
         run: |
-          AUR_PKGBUILD=$(curl -s "https://aur.archlinux.org/cgit/aur.git/plain/PKGBUILD?h=oranglauncher-bin")
-          AUR_VERSION=$(echo "$AUR_PKGBUILD" | grep '^pkgver=' | sed 's/pkgver=//')
-          echo "aur_version=$AUR_VERSION" >> $GITHUB_OUTPUT
-          if [ "$VERSION" != "$AUR_VERSION" ]; then
-            echo "should_publish=true" >> $GITHUB_OUTPUT
-            echo "New version $VERSION (AUR is on $AUR_VERSION) - will publish"
-          else
+          if gh release view "$VERSION" --repo "$REPO" --json assets -q '.assets[].name' 2>/dev/null | grep -qxF "launcher_x64_linux_${VERSION}.tar.gz"; then
             echo "should_publish=false" >> $GITHUB_OUTPUT
-            echo "Version $VERSION already on AUR - skipping publish"
+            echo "launcher_x64_linux_${VERSION}.tar.gz already in release $VERSION - building only"
+          else
+            echo "should_publish=true" >> $GITHUB_OUTPUT
+            echo "launcher_x64_linux_${VERSION}.tar.gz not in release $VERSION - will publish"
           fi
 
       - name: Set up Python 3.15
@@ -101,11 +99,10 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           REPO: ${{ github.repository }}
         run: |
-          gh release create "${VERSION}-Linux" \
-            --repo "$REPO" \
-            --title "OrangLauncher ${VERSION} Linux" \
-            --generate-notes \
-            "launcher_x64_linux_${VERSION}.tar.gz"
+          gh release view "$VERSION" --repo "$REPO" >/dev/null 2>&1 || \
+            gh release create "$VERSION" --repo "$REPO" --target "$GITHUB_SHA" \
+              --title "OrangLauncher ${VERSION}" --generate-notes
+          gh release upload "$VERSION" "launcher_x64_linux_${VERSION}.tar.gz" --repo "$REPO"
 
       - name: Upload build artifact
         if: steps.check.outputs.should_publish == 'true'
@@ -160,7 +157,7 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          GH_TAG="${VERSION}-Linux"
+          GH_TAG="${VERSION}"
           PKGBUILD=/tmp/aur-oranglauncher/PKGBUILD
 
           sed -i "s/^pkgver=.*/pkgver=${VERSION}/" "$PKGBUILD"

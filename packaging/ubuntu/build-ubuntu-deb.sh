@@ -191,7 +191,7 @@ elif [ -n "${TARBALL}" ]; then
 elif [ -d "${REPO_ROOT}/build/launcher.dist" ]; then
   cp -a "${REPO_ROOT}/build/launcher.dist/." "${STAGE_DIR}/payload/"
 else
-  URL="https://github.com/Orang-Studio/OrangLaunch/releases/download/${VERSION}-Linux/launcher_${TARBALL_ARCH}_linux_${VERSION}.tar.gz"
+  URL="https://github.com/Orang-Studio/OrangLaunch/releases/download/${VERSION}/launcher_${TARBALL_ARCH}_linux_${VERSION}.tar.gz"
   ARCHIVE="${WORK_DIR}/launcher_${TARBALL_ARCH}_linux_${VERSION}.tar.gz"
   curl -fL "${URL}" -o "${ARCHIVE}"
   tar -xzf "${ARCHIVE}" -C "${STAGE_DIR}/payload"

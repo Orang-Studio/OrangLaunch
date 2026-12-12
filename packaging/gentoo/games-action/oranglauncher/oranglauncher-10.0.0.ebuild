@@ -5,10 +5,10 @@ inherit desktop xdg
 DESCRIPTION="Modular Minecraft launcher with modpack and profile management"
 HOMEPAGE="https://oranges.lt https://github.com/Orang-Studio/OrangLaunch"
 SRC_URI="
-	amd64? ( https://github.com/Orang-Studio/OrangLaunch/releases/download/${PV}-Linux/launcher_x64_linux_${PV}.tar.gz -> ${P}-linux-x64.tar.gz )
-	x86? ( https://github.com/Orang-Studio/OrangLaunch/releases/download/${PV}-Linux/launcher_x86_linux_${PV}.tar.gz -> ${P}-linux-x86.tar.gz )
-	arm64? ( https://github.com/Orang-Studio/OrangLaunch/releases/download/${PV}-Linux/launcher_arm64_linux_${PV}.tar.gz -> ${P}-linux-arm64.tar.gz )
-	riscv? ( https://github.com/Orang-Studio/OrangLaunch/releases/download/${PV}-Linux/launcher_riscv64_linux_${PV}.tar.gz -> ${P}-linux-riscv64.tar.gz )
+	amd64? ( https://github.com/Orang-Studio/OrangLaunch/releases/download/${PV}/launcher_x64_linux_${PV}.tar.gz -> ${P}-linux-x64.tar.gz )
+	x86? ( https://github.com/Orang-Studio/OrangLaunch/releases/download/${PV}/launcher_x86_linux_${PV}.tar.gz -> ${P}-linux-x86.tar.gz )
+	arm64? ( https://github.com/Orang-Studio/OrangLaunch/releases/download/${PV}/launcher_arm64_linux_${PV}.tar.gz -> ${P}-linux-arm64.tar.gz )
+	riscv? ( https://github.com/Orang-Studio/OrangLaunch/releases/download/${PV}/launcher_riscv64_linux_${PV}.tar.gz -> ${P}-linux-riscv64.tar.gz )
 "
 S="${WORKDIR}"
 

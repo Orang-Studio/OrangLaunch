@@ -6,12 +6,12 @@ class Oranglauncher < Formula
 
   on_linux do
     on_intel do
-      url "https://github.com/Orang-Studio/OrangLaunch/releases/download/10.0.0-Linux/launcher_x64_linux_10.0.0.tar.gz"
+      url "https://github.com/Orang-Studio/OrangLaunch/releases/download/10.0.0/launcher_x64_linux_10.0.0.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000"
     end
 
     on_arm do
-      url "https://github.com/Orang-Studio/OrangLaunch/releases/download/10.0.0-Linux/launcher_arm64_linux_10.0.0.tar.gz"
+      url "https://github.com/Orang-Studio/OrangLaunch/releases/download/10.0.0/launcher_arm64_linux_10.0.0.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000"
     end
 

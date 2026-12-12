@@ -9,19 +9,19 @@ license="GPL-3.0-or-later"
 homepage="https://oranges.lt"
 case "$XBPS_TARGET_MACHINE" in
 	x86_64)
-		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}-Linux/launcher_x64_linux_${version}.tar.gz"
+		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}/launcher_x64_linux_${version}.tar.gz"
 		checksum=0000000000000000000000000000000000000000000000000000000000000000
 		;;
 	i686)
-		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}-Linux/launcher_x86_linux_${version}.tar.gz"
+		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}/launcher_x86_linux_${version}.tar.gz"
 		checksum=0000000000000000000000000000000000000000000000000000000000000000
 		;;
 	aarch64)
-		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}-Linux/launcher_arm64_linux_${version}.tar.gz"
+		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}/launcher_arm64_linux_${version}.tar.gz"
 		checksum=0000000000000000000000000000000000000000000000000000000000000000
 		;;
 	riscv64)
-		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}-Linux/launcher_riscv64_linux_${version}.tar.gz"
+		distfiles="https://github.com/Orang-Studio/OrangLaunch/releases/download/${version}/launcher_riscv64_linux_${version}.tar.gz"
 		checksum=0000000000000000000000000000000000000000000000000000000000000000
 		;;
 	*)

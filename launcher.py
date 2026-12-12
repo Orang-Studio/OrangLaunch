@@ -731,10 +731,9 @@ def check_for_updates():
             data = response.json()
             tag_name = data.get("tag_name", "")
             latest_version = tag_name.lstrip("v")
-            compare_version = latest_version.replace("-Linux", "").replace("-FreeBSD", "").replace("-macOS", "").replace("-Darwin", "")
-            current_compare = CURRENT_VERSION.replace("-Linux", "").replace("-FreeBSD", "").replace("-macOS", "").replace("-Darwin", "")
+            compare_version = latest_version.split("-")[0]
 
-            if _parse_version(compare_version) > _parse_version(current_compare):
+            if _parse_version(compare_version) > _parse_version(CURRENT_VERSION):
                 download_url = None
                 assets = data.get("assets", [])
                 host_os = _host_os()
@@ -756,7 +755,7 @@ def check_for_updates():
                     ]
                 elif host_os == "windows":
                     if _host_arch() in ("arm64", "arm32"):
-                        preferred_names = [f"launcher_arms_win_{compare_version}.zip", "launcher_arms_win.zip"]
+                        preferred_names = [f"launcher_arm64_win_{compare_version}.zip", "launcher_arms_win.zip"]
                     else:
                         preferred_names = [f"launcher_x86_win_{compare_version}.zip", "launcher_x86_win.zip"]
 
@@ -786,9 +785,7 @@ def check_for_updates():
                             download_url = asset["browser_download_url"]
                             break
 
-                if not download_url:
-                    download_url = data.get("zipball_url")
-
+                # no file for this platform in the release yet, so no update
                 if download_url:
                     return True, latest_version, download_url, data.get("body", "")
         return False, CURRENT_VERSION, None, None
