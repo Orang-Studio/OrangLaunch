@@ -308,11 +308,11 @@ namespace OrangLauncher
             if (bytes == null) return;
             var decoded = Rendering.SkinTextureLoader.DecodeToBgra(bytes);
             if (decoded == null) return;
+            var (bgra, w, h) = decoded.Value;
             await Dispatcher.InvokeAsync(() =>
             {
                 try
                 {
-                    var (bgra, w, h) = decoded.Value;
                     var wb = new WriteableBitmap(w, h, 96, 96, System.Windows.Media.PixelFormats.Pbgra32, null);
                     wb.WritePixels(new Int32Rect(0, 0, w, h), bgra, w * 4, 0);
                     wb.Freeze();

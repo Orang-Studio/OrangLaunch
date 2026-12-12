@@ -631,7 +631,7 @@ namespace OrangLauncher.Pages
             public bool IsDir;
             public CheckBox Box = null!;
             public TreeViewItem Item = null!;
-            public List<ShNode> Children = new();
+            public readonly List<ShNode> Children = new();
             public ShNode? Parent;
         }
         private readonly List<ShNode> _shRoots = new();

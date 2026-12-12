@@ -134,7 +134,7 @@ namespace OrangLauncher
                     fileHashMap[hash] = file;
                 }
                 var hashesJson = JsonSerializer.Serialize(new { hashes = hashes, algorithm = "sha512" });
-                var content = new StringContent(hashesJson, System.Text.Encoding.UTF8, "application/json");
+                using var content = new StringContent(hashesJson, System.Text.Encoding.UTF8, "application/json");
                 var response = await client.PostAsync("https://api.modrinth.com/v2/version_files", content);
                 Dictionary<string, JsonElement> versionDataDict = new();
                 if (response.IsSuccessStatusCode)

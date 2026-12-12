@@ -694,8 +694,8 @@ namespace OrangLauncher.Backend
                         }
                         if (matches && os.TryGetProperty("arch", out var arch))
                         {
-                            var currentArch = RuntimeInformation.OSArchitecture == Architecture.X64 ? "x86" : "x86_32";
-                            matches = matches && arch.GetString() == currentArch;
+                            var currentArch = RuntimeInformation.OSArchitecture == Architecture.X86 ? "x86" : RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant();
+                            matches = arch.GetString() == currentArch;
                         }
                     }
                     if (matches && rule.TryGetProperty("features", out var features) && activeFeatures != null)

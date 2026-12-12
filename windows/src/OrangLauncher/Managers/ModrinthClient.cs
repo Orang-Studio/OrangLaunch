@@ -136,7 +136,8 @@ namespace OrangLauncher.Managers
                 var body = JsonSerializer.Serialize(new { hashes = list.Skip(i).Take(400).ToList(), algorithm });
                 try
                 {
-                    var response = await Http.PostAsync($"{BaseUrl}/version_files", new StringContent(body, Encoding.UTF8, "application/json"));
+                    using var httpContent = new StringContent(body, Encoding.UTF8, "application/json");
+                    var response = await Http.PostAsync($"{BaseUrl}/version_files", httpContent);
                     if (!response.IsSuccessStatusCode) continue;
                     var map = JsonSerializer.Deserialize<Dictionary<string, ModrinthVersion>>(await response.Content.ReadAsStringAsync());
                     if (map != null) foreach (var kv in map) result[kv.Key] = kv.Value;
@@ -157,7 +158,8 @@ namespace OrangLauncher.Managers
                 var body = JsonSerializer.Serialize(new { hashes = list.Skip(i).Take(400).ToList(), algorithm, loaders = loaderList, game_versions = gv });
                 try
                 {
-                    var response = await Http.PostAsync($"{BaseUrl}/version_files/update", new StringContent(body, Encoding.UTF8, "application/json"));
+                    using var httpContent = new StringContent(body, Encoding.UTF8, "application/json");
+                    var response = await Http.PostAsync($"{BaseUrl}/version_files/update", httpContent);
                     if (!response.IsSuccessStatusCode) continue;
                     var map = JsonSerializer.Deserialize<Dictionary<string, ModrinthVersion>>(await response.Content.ReadAsStringAsync());
                     if (map != null) foreach (var kv in map) result[kv.Key] = kv.Value;

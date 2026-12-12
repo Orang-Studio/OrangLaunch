@@ -250,9 +250,8 @@ namespace OrangLauncher.Backend
                         await InstallLibrariesFromJsonAsync(libs, minecraftDir);
                     }
                 }
-                if (clientJsonText != null)
+                using (var clientDoc = JsonDocument.Parse(clientJsonText))
                 {
-                    using var clientDoc = JsonDocument.Parse(clientJsonText);
                     if (clientDoc.RootElement.TryGetProperty("libraries", out var clientLibs))
                     {
                         await InstallLibrariesFromJsonAsync(clientLibs, minecraftDir);

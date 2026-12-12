@@ -73,12 +73,13 @@ namespace OrangLauncher.Managers
         }
         public async Task<DeviceCodeInfo> StartDeviceCodeAsync()
         {
-            var response = await _httpClient.PostAsync("https://login.live.com/oauth20_connect.srf", new FormUrlEncodedContent(new Dictionary<string, string>
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["client_id"] = DeviceClientId,
                 ["scope"] = DeviceScope,
                 ["response_type"] = "device_code"
-            }));
+            });
+            var response = await _httpClient.PostAsync("https://login.live.com/oauth20_connect.srf", form);
             var json = await response.Content.ReadAsStringAsync();
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
@@ -95,12 +96,13 @@ namespace OrangLauncher.Managers
         }
         public async Task<(string State, AuthResult? Result, string? Error)> PollDeviceCodeAsync(string deviceCode)
         {
-            var response = await _httpClient.PostAsync("https://login.live.com/oauth20_token.srf", new FormUrlEncodedContent(new Dictionary<string, string>
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["client_id"] = DeviceClientId,
                 ["device_code"] = deviceCode,
                 ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code"
-            }));
+            });
+            var response = await _httpClient.PostAsync("https://login.live.com/oauth20_token.srf", form);
             var json = await response.Content.ReadAsStringAsync();
             JsonDocument? doc = null;
             try { doc = JsonDocument.Parse(json); } catch { }
@@ -122,7 +124,7 @@ namespace OrangLauncher.Managers
         {
             try
             {
-                var request = new HttpRequestMessage(HttpMethod.Get, "https://api.minecraftservices.com/minecraft/profile");
+                using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.minecraftservices.com/minecraft/profile");
                 request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
                 var response = await _httpClient.SendAsync(request);
                 return response.IsSuccessStatusCode;
@@ -165,7 +167,8 @@ namespace OrangLauncher.Managers
             => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         private async Task<TokenResponse> PostTokenAsync(Dictionary<string, string> form)
         {
-            var response = await _httpClient.PostAsync("https://login.live.com/oauth20_token.srf", new FormUrlEncodedContent(form));
+            using var formContent = new FormUrlEncodedContent(form);
+            var response = await _httpClient.PostAsync("https://login.live.com/oauth20_token.srf", formContent);
             var json = await response.Content.ReadAsStringAsync();
             if (!response.IsSuccessStatusCode)
                 throw new Exception("Failed to get Microsoft token: " + json);
@@ -199,8 +202,8 @@ namespace OrangLauncher.Managers
                     RelyingParty = "http://auth.xboxlive.com",
                     TokenType = "JWT"
                 };
-                var response = await _httpClient.PostAsync("https://user.auth.xboxlive.com/user/authenticate",
-                    new StringContent(JsonSerializer.Serialize(requestBody), System.Text.Encoding.UTF8, "application/json"));
+                using var httpContent = new StringContent(JsonSerializer.Serialize(requestBody), System.Text.Encoding.UTF8, "application/json");
+                var response = await _httpClient.PostAsync("https://user.auth.xboxlive.com/user/authenticate", httpContent);
                 last = await response.Content.ReadAsStringAsync();
                 if (!response.IsSuccessStatusCode) continue;
                 using var doc = JsonDocument.Parse(last);
@@ -216,8 +219,8 @@ namespace OrangLauncher.Managers
                 RelyingParty = "rp://api.minecraftservices.com/",
                 TokenType = "JWT"
             };
-            var response = await _httpClient.PostAsync("https://xsts.auth.xboxlive.com/xsts/authorize",
-                new StringContent(JsonSerializer.Serialize(requestBody), System.Text.Encoding.UTF8, "application/json"));
+            using var httpContent = new StringContent(JsonSerializer.Serialize(requestBody), System.Text.Encoding.UTF8, "application/json");
+            var response = await _httpClient.PostAsync("https://xsts.auth.xboxlive.com/xsts/authorize", httpContent);
             var json = await response.Content.ReadAsStringAsync();
             if (!response.IsSuccessStatusCode)
             {
@@ -242,8 +245,8 @@ namespace OrangLauncher.Managers
         private async Task<string> GetMinecraftTokenAsync(string xstsToken, string userHash)
         {
             var requestBody = new { identityToken = $"XBL3.0 x={userHash};{xstsToken}" };
-            var response = await _httpClient.PostAsync("https://api.minecraftservices.com/authentication/login_with_xbox",
-                new StringContent(JsonSerializer.Serialize(requestBody), System.Text.Encoding.UTF8, "application/json"));
+            using var httpContent = new StringContent(JsonSerializer.Serialize(requestBody), System.Text.Encoding.UTF8, "application/json");
+            var response = await _httpClient.PostAsync("https://api.minecraftservices.com/authentication/login_with_xbox", httpContent);
             var json = await response.Content.ReadAsStringAsync();
             if (!response.IsSuccessStatusCode) throw new Exception("Failed to get Minecraft token: " + json);
             using var doc = JsonDocument.Parse(json);
@@ -251,7 +254,7 @@ namespace OrangLauncher.Managers
         }
         private async Task<(string Id, string Name)> GetMinecraftProfileAsync(string accessToken)
         {
-            var request = new HttpRequestMessage(HttpMethod.Get, "https://api.minecraftservices.com/minecraft/profile");
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.minecraftservices.com/minecraft/profile");
             request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
             var response = await _httpClient.SendAsync(request);
             var json = await response.Content.ReadAsStringAsync();
