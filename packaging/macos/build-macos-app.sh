@@ -9,6 +9,7 @@ VERSION="${VERSION:-10.0.0}"
 ARCH=""
 MODE="auto"
 DIST_DIR=""
+APP_BUNDLE=""
 TARBALL=""
 OUT_DIR="${REPO_ROOT}/dist/macos"
 SIGN_IDENTITY="-"
@@ -29,6 +30,11 @@ while [ $# -gt 0 ]; do
       ;;
     --mode)
       MODE="$2"
+      shift 2
+      ;;
+    --app-bundle)
+      APP_BUNDLE="$2"
+      MODE="bundle"
       shift 2
       ;;
     --dist-dir)
@@ -108,6 +114,10 @@ trap 'rm -rf "${WORK_DIR}"' EXIT
 mkdir -p "${OUT_DIR}"
 APP_DIR="${OUT_DIR}/OrangLauncher.app"
 rm -rf "${APP_DIR}"
+if [ "${MODE}" = "bundle" ]; then
+  # Nuitka-built .app, Qt WebEngine only works from inside a real bundle
+  cp -a "${APP_BUNDLE}" "${APP_DIR}"
+else
 mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
 
 sed "s|@VERSION@|${VERSION}|g" "${SCRIPT_DIR}/Info.plist.in" > "${APP_DIR}/Contents/Info.plist"
@@ -193,6 +203,8 @@ echo "Python 3 not found for OrangLauncher." >&2
 exit 1
 EOF
   chmod 0755 "${APP_DIR}/Contents/MacOS/oranglauncher"
+fi
+
 fi
 
 if command -v codesign >/dev/null 2>&1 && [ -n "${SIGN_IDENTITY}" ]; then
