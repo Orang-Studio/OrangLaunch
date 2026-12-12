@@ -117,7 +117,7 @@ jobs:
           cp oranglauncher/images/orange.png "${RPM_TOP}/SOURCES/"
           cp packaging/assets/oranglauncher.desktop "${RPM_TOP}/SOURCES/"
           cp packaging/assets/oranglauncher-mime.xml "${RPM_TOP}/SOURCES/"
-          rpmbuild -bb --define "_topdir ${RPM_TOP}" --define "dist .linux" packaging/fedora/oranglauncher.spec
+          rpmbuild -bb --nodeps --define "_topdir ${RPM_TOP}" --define "dist .linux" packaging/fedora/oranglauncher.spec
           cp -a "${RPM_TOP}"/RPMS/*/*.rpm dist/release/
           rm -rf "${RPM_TOP}"
           ls -la dist/release
