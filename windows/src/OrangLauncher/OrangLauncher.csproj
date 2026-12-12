@@ -20,9 +20,9 @@
     <Using Include="System.Net.Http" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="fNbt" Version="1.0.0" />
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3856.49" />
-    <PackageReference Include="SkiaSharp" Version="2.88.8" />
+    <PackageReference Include="fNbt" Version="2.1.0" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="..\..\assets\Other\**" LinkBase="Other">
