@@ -8,7 +8,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
       aur_version: ${{ steps.check.outputs.aur_version }}
@@ -79,6 +79,12 @@ jobs:
             --lto=yes \
             --output-dir=build \
             launcher.py
+
+      - name: Check binaries run on any x86-64 CPU
+        run: |
+          # newer runner images mark binaries as needing x86-64-v3+, which breaks older CPUs
+          bad=$(find build/launcher.dist -type f \( -name 'launcher*' -o -name '*.so*' \) -exec sh -c 'readelf -n "$1" 2>/dev/null | grep -q "ISA needed:.*x86-64-v[234]" && echo "$1"' _ {} \;)
+          if [ -n "$bad" ]; then echo "Needs more than x86-64 baseline:"; echo "$bad"; exit 1; fi
 
       - name: Package tarball
         if: steps.check.outputs.should_publish == 'true'
