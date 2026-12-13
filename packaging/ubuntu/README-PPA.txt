@@ -15,13 +15,13 @@ Build a local binary .deb for Ubuntu noble:
   ./packaging/ubuntu/build-ubuntu-deb.sh --series noble
 
 Build a local binary .deb for Ubuntu plucky from an existing release tarball:
-  ./packaging/ubuntu/build-ubuntu-deb.sh --series plucky --tarball launcher_x64_linux_10.0.0.tar.gz
+  ./packaging/ubuntu/build-ubuntu-deb.sh --series plucky --tarball launcher_x64_linux_10.1.0.tar.gz
 
 Install the generated .deb:
-  sudo apt install ./dist/ubuntu/oranglauncher_10.0.0-1ubuntu1~noble1_amd64.deb
+  sudo apt install ./dist/ubuntu/oranglauncher_10.1.0-1ubuntu1~noble1_amd64.deb
 
 Build and upload a signed source package to a Launchpad PPA:
   ./packaging/ubuntu/build-ubuntu-deb.sh --series noble --source-only --sign-key YOUR_GPG_KEY_ID
-  dput ppa:orang-studio/oranglauncher dist/ubuntu/oranglauncher_10.0.0-1ubuntu1~noble1_source.changes
+  dput ppa:orang-studio/oranglauncher dist/ubuntu/oranglauncher_10.1.0-1ubuntu1~noble1_source.changes
 
 Repeat with --series plucky to publish for Ubuntu 25.04 as well.

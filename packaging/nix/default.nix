@@ -34,19 +34,19 @@ let
   sources = {
     x86_64-linux = {
       archTag = "x64";
-      hash = "sha256-7Q5Dq5hvsecRIzkcGr+oWRtFoVxgEXbGum+HAXJ9Mx4=";
+      hash = "sha256-WeJWFjm8kXkUtwrLY65kMpSFKXXSZ2PR5EimXJSiiKc=";
     };
     i686-linux = {
       archTag = "x86";
-      hash = "sha256-C3Tr0ygO1XK4UyBREwNN8bGMk94piKoan6zRG6OpGuA=";
+      hash = "sha256-QBMzw2t0H4fX8TWpiyrU8K9vsH4Kmar1r8WOAiKMbUw=";
     };
     aarch64-linux = {
       archTag = "arm64";
-      hash = "sha256-CB1cahd41vR0LkmxqPVMiCUiXXXWHfSr0wtZmDDaSa0=";
+      hash = "sha256-PHYxbbt46NIp5qoolcFqhNKDErqGIhZwBaFkjLcols4=";
     };
     riscv64-linux = {
       archTag = "riscv64";
-      hash = "sha256-XLxEC6fRB/hu4v9DpQRhDeUfeL7pn7JFFeXL0D9dMN4=";
+      hash = "sha256-9/1zJp5HzDOBMlc6pxD4rEnUX8IME6FjLJT0PvPuYVQ=";
     };
   };
   currentSource =
