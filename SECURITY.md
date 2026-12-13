@@ -5,19 +5,20 @@ If you want to make this open to more distros, contribute.
 ## Supported Versions
 The Operating systems support, also we do not support python version of windows because issues and lag.
 
-| Version                  | Supported           |
-| ------------------------ | ------------------- |
-| Arch/CachyOS/SteamOS     | :white_check_mark:  |
-| Windows                  | :white_check_mark:  |
-| Fedora Linux             | :white_check_mark:  |
-| Ubuntu Linux             | :white_check_mark:  |
-| AppImage                 | :white_check_mark:  |
-| Flatpak                  | :white_check_mark:  |
-| Debian Linux             | :white_check_mark:  |
-| Nixpkgs                  | :white_check_mark:  |
-| Gentoo Linux             | :white_check_mark:  |
-| Homebrew                 | :white_check_mark:  |
-| Void Linux               | :white_check_mark:  |
+| Platform             | Supported          | Where                        |
+| -------------------- | ------------------ | ---------------------------- |
+| Arch/CachyOS/SteamOS | :white_check_mark: | AUR                          |
+| Windows              | :white_check_mark: | .msi and .zip from Releases  |
+| Fedora Linux         | :white_check_mark: | COPR                         |
+| Ubuntu Linux         | :white_check_mark: | PPA                          |
+| Debian Linux         | :white_check_mark: | .deb from Releases           |
+| AppImage             | :white_check_mark: | Releases                     |
+| macOS                | :white_check_mark: | .dmg from Releases           |
+| FreeBSD              | :white_check_mark: | .pkg from Releases           |
+| Nixpkgs              | :hourglass:        | in progress                  |
+| Flatpak              | :x:                |                              |
+| Gentoo Linux         | :x:                |                              |
+| Homebrew             | :x:                |                              |
 
 ## Reporting a Vulnerability
 
