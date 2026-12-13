@@ -336,3 +336,11 @@ jobs:
           if [ ${#new[@]} -gt 0 ]; then
             gh release upload "${TAG}" "${new[@]}" --repo "${REPO}"
           fi
+
+      - name: Rebuild in Fedora COPR
+        env:
+          COPR_WEBHOOK: ${{ secrets.COPR_WEBHOOK }}
+        run: |
+          if [ -n "${COPR_WEBHOOK}" ]; then
+            curl -fsS -X POST "${COPR_WEBHOOK}"
+          fi
