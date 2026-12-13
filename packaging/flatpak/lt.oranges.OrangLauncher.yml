@@ -1,6 +1,6 @@
 id: lt.oranges.OrangLauncher
 runtime: org.freedesktop.Platform
-runtime-version: '24.08'
+runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
 command: oranglauncher
 finish-args:
@@ -20,6 +20,24 @@ finish-args:
   - --env=QTWEBENGINE_DISABLE_SANDBOX=1
 
 modules:
+  - name: krb5
+    subdir: src
+    build-options:
+      cflags: -std=gnu17
+    config-opts:
+      - --disable-static
+      - --without-system-verto
+    cleanup:
+      - /bin
+      - /sbin
+      - /include
+      - /share
+      - /var
+    sources:
+      - type: archive
+        url: https://kerberos.org/dist/krb5/1.21/krb5-1.21.3.tar.gz
+        sha256: b7a4cd5ead67fb08b980b21abd150ff7217e85ea320c9ed0c6dadd304840ad35
+
   - name: oranglauncher
     buildsystem: simple
     build-commands:
