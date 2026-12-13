@@ -12,7 +12,7 @@ Summary:        Modular Minecraft launcher with modpack and profile management
 License:        GPL-3.0-or-later
 URL:            https://oranges.lt
 Packager:       adasjusk <adasjusk@oranges.lt>
-ExclusiveArch:  x86_64 %{ix86} i386 aarch64 riscv64
+ExclusiveArch:  x86_64 %{ix86} aarch64 riscv64
 
 %ifarch x86_64
 %global orang_arch x64
