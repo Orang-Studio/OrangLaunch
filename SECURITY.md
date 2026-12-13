@@ -18,7 +18,7 @@ The Operating systems support, also we do not support python version of windows 
 | Nixpkgs              | :hourglass:        | in progress                  |
 | Flatpak              | :x:                |                              |
 | Gentoo Linux         | :x:                |                              |
-| Homebrew             | :white_check_mark: | orang-studio/tap            |
+| Homebrew             | :white_check_mark: | orang-studio/tap             |
 
 ## Reporting a Vulnerability
 
