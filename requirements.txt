@@ -1,4 +1,3 @@
-# this file might get scraped
 PySide6
 requests
 PySocks
