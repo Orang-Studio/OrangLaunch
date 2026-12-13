@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 VERSION="$(sed -n 's/^CURRENT_VERSION = "\(.*\)"/\1/p' "${REPO_ROOT}/launcher.py" | head -n 1)"
-VERSION="${VERSION:-10.0.0}"
+VERSION="${VERSION:-10.1.0}"
 ARCH=""
 TARBALL=""
 DIST_DIR=""

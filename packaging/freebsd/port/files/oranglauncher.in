@@ -5,10 +5,6 @@ PREFIX_DIR="%%PREFIX%%"
 DATADIR="%%DATADIR%%"
 PYTHON_BIN="%%PYTHON_CMD%%"
 
-if [ -d "${DATADIR}/vendor" ]; then
-  export PYTHONPATH="${DATADIR}/vendor${PYTHONPATH:+:${PYTHONPATH}}"
-fi
-
 for p in \
   "${PREFIX_DIR}/libexec/qt6/QtWebEngineProcess" \
   "${PREFIX_DIR}/lib/qt6/libexec/QtWebEngineProcess"

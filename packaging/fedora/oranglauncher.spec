@@ -6,7 +6,7 @@
 %global __brp_check_rpaths %{nil}
 
 Name:           oranglauncher
-Version:        10.0.0
+Version:        10.1.0
 Release:        1%{?dist}
 Summary:        Modular Minecraft launcher with modpack and profile management
 License:        GPL-3.0-or-later
@@ -129,6 +129,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/%{name}.desktop
 %{_datadir}/pixmaps/%{name}.png
 
 %changelog
+* Sun Dec 13 2026 adasjusk <adasjusk@oranges.lt> - 10.1.0-1
+- Release 10.1.0, game install and launch no longer need minecraft-launcher-lib
+
 * Sat Dec 12 2026 adasjusk <adasjusk@oranges.lt> - 10.0.0-1
 - Release 10.0.0 with standalone PySide6 and QtWebEngine Linux bundle
 

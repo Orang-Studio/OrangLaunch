@@ -65,11 +65,8 @@ jobs:
 
       - name: Build with Nuitka
         run: |
-          MLIB_VERSION_TXT=$(python -c "import pathlib, minecraft_launcher_lib; print(pathlib.Path(minecraft_launcher_lib.__file__).parent / 'version.txt')")
           python -m nuitka --standalone \
             --include-data-dir=oranglauncher=oranglauncher \
-            --include-package=minecraft_launcher_lib \
-            --include-data-files="$MLIB_VERSION_TXT=minecraft_launcher_lib/version.txt" \
             --enable-plugin=pyside6 \
             --include-qt-plugins=sensible,multimedia \
             --noinclude-qt-translations \

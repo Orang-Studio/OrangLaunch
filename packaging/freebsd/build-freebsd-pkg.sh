@@ -5,7 +5,7 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$(CDPATH= cd -- "${SCRIPT_DIR}/../.." && pwd)"
 
 VERSION="$(sed -n 's/^CURRENT_VERSION = "\(.*\)"/\1/p' "${REPO_ROOT}/launcher.py" | head -n 1 || true)"
-VERSION="${VERSION:-10.0.0}"
+VERSION="${VERSION:-10.1.0}"
 ARCH="amd64"
 MODE="auto"
 TARBALL=""
@@ -13,7 +13,6 @@ DIST_DIR=""
 OUT_DIR="${REPO_ROOT}/dist/freebsd"
 ABI=""
 PYTHON_BIN=""
-VENDOR_MLIB=1
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -46,10 +45,6 @@ while [ $# -gt 0 ]; do
     --python)
       PYTHON_BIN="$2"
       shift 2
-      ;;
-    --no-vendor-mlib)
-      VENDOR_MLIB=0
-      shift
       ;;
     --out-dir)
       OUT_DIR="$2"
@@ -190,12 +185,6 @@ else
   mkdir -p "${DATADIR}"
   cp "${REPO_ROOT}/launcher.py" "${DATADIR}/launcher.py"
   cp -R "${REPO_ROOT}/oranglauncher" "${DATADIR}/oranglauncher"
-  if [ "${VENDOR_MLIB}" -eq 1 ]; then
-    mkdir -p "${DATADIR}/vendor"
-    if "${PYTHON_BIN}" -m pip --version >/dev/null 2>&1; then
-      "${PYTHON_BIN}" -m pip install --no-deps --no-compile --target "${DATADIR}/vendor" minecraft_launcher_lib || true
-    fi
-  fi
   chmod -R a+rX "${DATADIR}"
   sed \
     -e "s|%%PREFIX%%|/usr/local|g" \

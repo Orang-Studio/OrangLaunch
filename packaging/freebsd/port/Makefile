@@ -1,5 +1,5 @@
 PORTNAME=	oranglauncher
-DISTVERSION=	10.0.0
+DISTVERSION=	10.1.0
 CATEGORIES=	games python
 
 MAINTAINER=	adasjusk@oranges.lt

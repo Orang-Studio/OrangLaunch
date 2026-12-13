@@ -30,7 +30,7 @@
 }:
 
 let
-  version = "10.0.0";
+  version = "10.1.0";
   sources = {
     x86_64-linux = {
       archTag = "x64";

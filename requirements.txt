@@ -1,5 +1,4 @@
 # this file might get scraped
-minecraft_launcher_lib
 PySide6
 requests
 PySocks

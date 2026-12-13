@@ -1,6 +1,6 @@
 # Welcome to main version of Orange Launcher! 
 # Here is the code for the launcher, written in Python 3.15, PyQTSide6.
-# Recently edited by Adasjusk, 2026-12-12, v10.0.0 (Dragon Fruit)
+# Recently edited by Adasjusk, 2026-12-13, v10.1.0 (Dragon Fruit)
 
 # imports
 import atexit
@@ -62,14 +62,6 @@ try:
 except ImportError:
     if not TYPE_CHECKING:
         requests = None
-
-try:
-    import minecraft_launcher_lib
-    from minecraft_launcher_lib.mod_loader import Neoforge
-except ImportError:
-    if not TYPE_CHECKING:
-        minecraft_launcher_lib = None
-        Neoforge = None
 
 
 def _host_os() -> str:
@@ -146,98 +138,858 @@ def _platform_summary() -> str:
     return f"{os_label} {arch} ({bits})"
 
 
-def _patch_minecraft_launcher_lib():
-    if minecraft_launcher_lib is None:
+class VersionNotFound(ValueError):
+    def __init__(self, version):
+        super().__init__(version)
+        self.version = version
+
+
+_MCL_MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+_MCL_RESOURCES_URL = "https://resources.download.minecraft.net"
+_MCL_LIBRARY_MIRRORS = ("https://libraries.minecraft.net", "https://maven.minecraftforge.net", "https://repo1.maven.org/maven2")
+_MCL_URL_FIXES = (
+    ("http://files.minecraftforge.net/maven", "https://maven.minecraftforge.net"),
+    ("https://files.minecraftforge.net/maven", "https://maven.minecraftforge.net"),
+    ("http://maven.minecraftforge.net", "https://maven.minecraftforge.net"),
+    ("http://repo.maven.apache.org/maven2", "https://repo1.maven.org/maven2"),
+    ("http://repo1.maven.org/maven2", "https://repo1.maven.org/maven2"),
+    ("http://libraries.minecraft.net", "https://libraries.minecraft.net"),
+)
+_MCL_LOADER_META = {"fabric": "https://meta.fabricmc.net/v2", "quilt": "https://meta.quiltmc.org/v3"}
+_MCL_FORGE_MAVEN = "https://maven.minecraftforge.net/net/minecraftforge/forge"
+_mcl_cache: Dict[str, Tuple[float, Any]] = {}
+_mcl_cache_lock = threading.Lock()
+_mcl_local = threading.local()
+
+
+def _mcl_noop(*_a, **_k):
+    return None
+
+
+def _mcl_cb(callback, name):
+    return (callback or {}).get(name, _mcl_noop)
+
+
+def _mcl_session():
+    session = getattr(_mcl_local, "session", None)
+    if session is None:
+        session = requests.Session()
+        adapter = requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=32)
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+        session.headers.update({"User-Agent": f"OrangLauncher/{CURRENT_VERSION} (github.com/Orang-Studio/OrangLaunch)"})
+        _mcl_local.session = session
+    return session
+
+
+def _mcl_fix_url(url):
+    for old, new in _MCL_URL_FIXES:
+        if url.startswith(old):
+            return new + url[len(old):]
+    return url
+
+
+def _mcl_get(url, ttl=3600):
+    now = time.time()
+    with _mcl_cache_lock:
+        hit = _mcl_cache.get(url)
+        if hit and ttl and now - hit[0] < ttl:
+            return hit[1]
+    last = None
+    for attempt in range(4):
+        try:
+            r = _mcl_session().get(url, timeout=(15, 60))
+            if r.status_code in (400, 404):
+                r.raise_for_status()
+            r.raise_for_status()
+            with _mcl_cache_lock:
+                _mcl_cache[url] = (now, r)
+            return r
+        except requests.HTTPError as e:
+            if e.response is not None and e.response.status_code in (400, 404):
+                raise
+            last = e
+        except Exception as e:
+            last = e
+        time.sleep(min(2 ** attempt, 8))
+    raise RuntimeError(f"request failed: {url}: {last}")
+
+
+def _mcl_get_json(url, ttl=3600):
+    return _mcl_get(url, ttl).json()
+
+
+def _mcl_sha1(path):
+    digest = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _mcl_check_inside(root, path):
+    base = os.path.realpath(root)
+    target = os.path.realpath(path)
+    if os.path.commonpath([base, target]) != base:
+        raise ValueError(f"refusing to write outside {base}: {target}")
+
+
+def _mcl_is_valid(path, sha1=None, size=None):
+    if not os.path.isfile(path):
+        return False
+    if size is not None and os.path.getsize(path) != int(size):
+        return False
+    if sha1:
+        return _mcl_sha1(path) == str(sha1).lower()
+    return True
+
+
+def _mcl_download(url, path, sha1=None, size=None, root=None, callback=None, overwrite=False):
+    if root:
+        _mcl_check_inside(root, path)
+    if not overwrite and _mcl_is_valid(path, sha1, size):
+        return False
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    _mcl_cb(callback, "setStatus")(f"Download {os.path.basename(path)}")
+    url = _mcl_fix_url(url)
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.part"
+    last = None
+    for attempt in range(4):
+        try:
+            with _mcl_session().get(url, stream=True, timeout=(15, 120)) as r:
+                r.raise_for_status()
+                digest = hashlib.sha1()
+                with open(tmp, "wb") as f:
+                    for chunk in r.iter_content(1 << 16):
+                        f.write(chunk)
+                        digest.update(chunk)
+            if sha1 and digest.hexdigest() != str(sha1).lower():
+                raise ValueError(f"checksum mismatch for {url}")
+            os.replace(tmp, path)
+            return True
+        except Exception as e:
+            last = e
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+            if isinstance(e, requests.HTTPError) and e.response is not None and e.response.status_code in (403, 404, 410):
+                break
+            time.sleep(min(2 ** attempt, 8))
+    raise RuntimeError(f"download failed: {url}: {last}")
+
+
+def _mcl_os_version():
+    host = _host_os()
+    if host == "windows":
+        with contextlib.suppress(Exception):
+            ver = sys.getwindowsversion()
+            return f"{ver.major}.{ver.minor}"
+    if host == "darwin":
+        return platform.mac_ver()[0] or platform.release()
+    return platform.release()
+
+
+_MCL_RULE_OS = {"windows": ("windows",), "osx": ("darwin",), "linux": ("linux", "freebsd"), "freebsd": ("freebsd",)}
+_MCL_RULE_ARCH = {"x86": "x86", "x86_64": "x86_64", "amd64": "x86_64", "x64": "x86_64", "arm64": "arm64", "aarch64": "arm64", "arm": "arm32", "arm32": "arm32", "riscv64": "riscv64"}
+
+
+def _mcl_feature(name, options):
+    if name == "has_custom_resolution":
+        return bool(options.get("customResolution"))
+    if name == "is_demo_user":
+        return bool(options.get("demo"))
+    if name == "has_quick_plays_support":
+        return options.get("quickPlayPath") is not None
+    if name == "is_quick_play_singleplayer":
+        return options.get("quickPlaySingleplayer") is not None
+    if name == "is_quick_play_multiplayer":
+        return options.get("quickPlayMultiplayer") is not None
+    if name == "is_quick_play_realms":
+        return options.get("quickPlayRealms") is not None
+    return False
+
+
+def _mcl_rule_matches(rule, options):
+    spec = rule.get("os") or {}
+    if "name" in spec and _host_os() not in _MCL_RULE_OS.get(spec["name"], (spec["name"],)):
+        return False
+    if "arch" in spec:
+        wanted = str(spec["arch"]).lower()
+        if _MCL_RULE_ARCH.get(wanted, wanted) != _host_arch():
+            return False
+    if "version" in spec:
+        with contextlib.suppress(re.error):
+            if not re.match(spec["version"], _mcl_os_version()):
+                return False
+    for name, value in (rule.get("features") or {}).items():
+        if _mcl_feature(name, options) != bool(value):
+            return False
+    return True
+
+
+def _mcl_rules_allow(rules, options=None):
+    if not rules:
+        return True
+    allowed = False
+    for rule in rules:
+        if _mcl_rule_matches(rule, options or {}):
+            allowed = rule.get("action", "allow") == "allow"
+    return allowed
+
+
+def _mcl_maven_path(name):
+    ext = "jar"
+    if "@" in name:
+        name, ext = name.split("@", 1)
+    parts = name.split(":")
+    group, artifact, version = parts[0], parts[1], parts[2]
+    classifier = "".join(f"-{p}" for p in parts[3:])
+    return "/".join(group.split(".") + [artifact, version, f"{artifact}-{version}{classifier}.{ext}"])
+
+
+def _mcl_library_path(name, root):
+    return os.path.join(root, "libraries", *_mcl_maven_path(name).split("/"))
+
+
+def _mcl_lib_key(name):
+    base, _, ext = name.partition("@")
+    parts = base.split(":")
+    return ":".join(parts[:2] + parts[3:]) + (f"@{ext}" if ext else "")
+
+
+def _mcl_native_classifier(lib):
+    natives = lib.get("natives")
+    if not natives:
+        return ""
+    key = {"windows": "windows", "darwin": "osx"}.get(_host_os(), "linux")
+    classifier = natives.get(key) or ""
+    return classifier.replace("${arch}", "32" if _is_32bit_arch() else "64")
+
+
+def _mcl_version_json_path(root, version):
+    return os.path.join(root, "versions", version, f"{version}.json")
+
+
+def _mcl_read_json(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _mcl_merge(child, parent):
+    merged = dict(parent)
+    own = child.get("libraries") or []
+    keys = {_mcl_lib_key(lib.get("name", "")) for lib in own}
+    merged["libraries"] = list(own) + [lib for lib in parent.get("libraries") or [] if _mcl_lib_key(lib.get("name", "")) not in keys]
+    for key, value in child.items():
+        if key == "libraries":
+            continue
+        if isinstance(value, list) and isinstance(parent.get(key), list):
+            merged[key] = value + parent[key]
+        elif isinstance(value, dict) and isinstance(parent.get(key), dict):
+            combined = dict(parent[key])
+            for sub, sub_value in value.items():
+                if isinstance(sub_value, list) and isinstance(combined.get(sub), list):
+                    combined[sub] = combined[sub] + sub_value
+                else:
+                    combined[sub] = sub_value
+            merged[key] = combined
+        else:
+            merged[key] = value
+    merged.pop("inheritsFrom", None)
+    return merged
+
+
+def mcl_version_data(version, minecraft_directory):
+    root = str(minecraft_directory)
+    path = _mcl_version_json_path(root, version)
+    if not os.path.isfile(path):
+        raise VersionNotFound(version)
+    data = _mcl_read_json(path)
+    seen = {version}
+    while data.get("inheritsFrom"):
+        parent_id = data["inheritsFrom"]
+        if parent_id in seen:
+            break
+        seen.add(parent_id)
+        parent_path = _mcl_version_json_path(root, parent_id)
+        if not os.path.isfile(parent_path):
+            raise VersionNotFound(parent_id)
+        data = _mcl_merge(data, _mcl_read_json(parent_path))
+    return data
+
+
+def _mcl_manifest():
+    return _mcl_get_json(_MCL_MANIFEST_URL)
+
+
+def mcl_version_list():
+    return [{"id": v["id"], "type": v["type"], "releaseTime": v.get("releaseTime"), "complianceLevel": v.get("complianceLevel", 0)} for v in _mcl_manifest()["versions"]]
+
+
+def mcl_latest_versions():
+    return dict(_mcl_manifest().get("latest") or {})
+
+
+def _mcl_run_parallel(items, worker, callback, workers):
+    items = list(items)
+    _mcl_cb(callback, "setMax")(max(len(items) - 1, 1))
+    if not items:
         return
-    try:
-        import minecraft_launcher_lib._helper as _mlib_helper
-        import minecraft_launcher_lib.utils as _mlib_utils
-        if getattr(_mlib_helper, "_orang_patched", False):
+    done = 0
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(worker, item) for item in items]
+        for future in futures:
+            future.result()
+            done += 1
+            _mcl_cb(callback, "setProgress")(done)
+
+
+def _mcl_extract_natives(jar, target, exclude):
+    os.makedirs(target, exist_ok=True)
+    with zipfile.ZipFile(jar) as zf:
+        for member in zf.infolist():
+            name = member.filename
+            if member.is_dir() or any(name.startswith(e) for e in exclude or []):
+                continue
+            dest = os.path.join(target, name)
+            _mcl_check_inside(target, dest)
+            if os.path.isfile(dest) and os.path.getsize(dest) == member.file_size:
+                continue
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with zf.open(member) as src, open(dest, "wb") as out:
+                shutil.copyfileobj(src, out)
+
+
+def _mcl_fetch_maven(name, base, root, sha1, callback):
+    rel = _mcl_maven_path(name)
+    dest = os.path.join(root, "libraries", *rel.split("/"))
+    if _mcl_is_valid(dest, sha1):
+        return dest
+    bases = [base.rstrip("/")] if base else []
+    bases += [m for m in _MCL_LIBRARY_MIRRORS if m not in bases]
+    for candidate in bases:
+        with contextlib.suppress(Exception):
+            _mcl_download(f"{candidate}/{rel}", dest, sha1=sha1, root=root, callback=callback)
+            return dest
+    return None
+
+
+def _mcl_install_libraries(libraries, root, natives_dir, callback):
+    _mcl_cb(callback, "setStatus")("Download Libraries")
+
+    def work(lib):
+        if not _mcl_rules_allow(lib.get("rules")):
             return
+        name = lib.get("name", "")
+        if name.count(":") < 2:
+            return
+        downloads = lib.get("downloads") or {}
+        artifact = downloads.get("artifact")
+        if artifact:
+            if artifact.get("url"):
+                path = artifact.get("path") or _mcl_maven_path(name)
+                _mcl_download(artifact["url"], os.path.join(root, "libraries", *path.split("/")), sha1=artifact.get("sha1"), size=artifact.get("size"), root=root, callback=callback)
+        elif not lib.get("natives") and lib.get("clientreq", True) is not False:
+            _mcl_fetch_maven(name, lib.get("url"), root, lib.get("sha1"), callback)
+        classifier = _mcl_native_classifier(lib)
+        if not classifier:
+            return
+        info = (downloads.get("classifiers") or {}).get(classifier)
+        if info and info.get("url"):
+            jar = os.path.join(root, "libraries", *(info.get("path") or _mcl_maven_path(f"{name}:{classifier}")).split("/"))
+            _mcl_download(info["url"], jar, sha1=info.get("sha1"), size=info.get("size"), root=root, callback=callback)
+        else:
+            jar = _mcl_fetch_maven(f"{name}:{classifier}", lib.get("url"), root, None, callback)
+        if jar and os.path.isfile(jar):
+            _mcl_extract_natives(jar, natives_dir, (lib.get("extract") or {}).get("exclude"))
 
-        _orig_parse_single_rule = _mlib_helper.parse_single_rule
+    _mcl_run_parallel(libraries, work, callback, 16)
 
-        def _orang_parse_single_rule(rule: Any, options: Any) -> bool:
-            os_spec = rule.get("os")
-            if not os_spec:
-                return _orig_parse_single_rule(rule, options)
-            if rule.get("action") == "allow":
-                fail_val = False
-            elif rule.get("action") == "disallow":
-                fail_val = True
+
+def _mcl_install_assets(data, root, callback):
+    index = data.get("assetIndex")
+    if not index:
+        return
+    index_id = data.get("assets") or index.get("id")
+    index_path = os.path.join(root, "assets", "indexes", f"{index_id}.json")
+    _mcl_download(index["url"], index_path, sha1=index.get("sha1"), root=root, callback=callback)
+    objects = _mcl_read_json(index_path).get("objects") or {}
+    unique = {}
+    for obj in objects.values():
+        unique[obj["hash"]] = obj.get("size")
+    _mcl_cb(callback, "setStatus")("Download Assets")
+
+    def work(item):
+        digest, size = item
+        dest = os.path.join(root, "assets", "objects", digest[:2], digest)
+        if os.path.isfile(dest) and (size is None or os.path.getsize(dest) == size):
+            return
+        _mcl_download(f"{_MCL_RESOURCES_URL}/{digest[:2]}/{digest}", dest, sha1=digest, root=root, callback=callback, overwrite=True)
+
+    _mcl_run_parallel(unique.items(), work, callback, 32)
+
+
+def _mcl_link_assets(root, index_id, target):
+    index_path = os.path.join(root, "assets", "indexes", f"{index_id}.json")
+    if not os.path.isfile(index_path):
+        return
+    for rel, obj in (_mcl_read_json(index_path).get("objects") or {}).items():
+        src = os.path.join(root, "assets", "objects", obj["hash"][:2], obj["hash"])
+        dest = os.path.join(target, *rel.split("/"))
+        if not os.path.isfile(src) or (os.path.isfile(dest) and os.path.getsize(dest) == os.path.getsize(src)):
+            continue
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        try:
+            if os.path.exists(dest):
+                os.remove(dest)
+            os.link(src, dest)
+        except OSError:
+            shutil.copyfile(src, dest)
+
+
+def _mcl_install_tree(version, root, callback, entry, depth=0):
+    path = _mcl_version_json_path(root, version)
+    if entry:
+        _mcl_download(entry["url"], path, sha1=entry.get("sha1"), root=root, callback=callback)
+    raw = _mcl_read_json(path)
+    parent = raw.get("inheritsFrom")
+    if parent and depth < 8:
+        with contextlib.suppress(VersionNotFound):
+            mcl_install_version(parent, root, callback, _depth=depth + 1)
+    data = mcl_version_data(version, root) if parent else raw
+    natives_dir = os.path.join(root, "versions", data["id"], "natives")
+    _mcl_install_libraries(data.get("libraries") or [], root, natives_dir, callback)
+    _mcl_install_assets(data, root, callback)
+    log_file = ((data.get("logging") or {}).get("client") or {}).get("file")
+    if log_file and log_file.get("url"):
+        _mcl_download(log_file["url"], os.path.join(root, "assets", "log_configs", log_file["id"]), sha1=log_file.get("sha1"), root=root, callback=callback)
+    jar_id = data.get("jar") or data["id"]
+    jar_path = os.path.join(root, "versions", jar_id, f"{jar_id}.jar")
+    client = (data.get("downloads") or {}).get("client")
+    if client and not _mcl_is_valid(jar_path, client.get("sha1"), client.get("size")):
+        parent_jar = os.path.join(root, "versions", parent, f"{parent}.jar") if parent else ""
+        if parent_jar and _mcl_is_valid(parent_jar, client.get("sha1"), client.get("size")):
+            os.makedirs(os.path.dirname(jar_path), exist_ok=True)
+            shutil.copyfile(parent_jar, jar_path)
+        else:
+            _mcl_download(client["url"], jar_path, sha1=client.get("sha1"), size=client.get("size"), root=root, callback=callback)
+    elif not os.path.isfile(jar_path) and parent:
+        parent_jar = os.path.join(root, "versions", parent, f"{parent}.jar")
+        if os.path.isfile(parent_jar):
+            os.makedirs(os.path.dirname(jar_path), exist_ok=True)
+            shutil.copyfile(parent_jar, jar_path)
+    _mcl_cb(callback, "setStatus")("Installation complete")
+
+
+def mcl_install_version(version, minecraft_directory, callback=None, _depth=0):
+    root = str(minecraft_directory)
+    os.makedirs(root, exist_ok=True)
+    entry = None
+    if not os.path.isfile(_mcl_version_json_path(root, version)):
+        entry = next((v for v in _mcl_manifest()["versions"] if v["id"] == version), None)
+        if entry is None:
+            raise VersionNotFound(version)
+    _mcl_install_tree(version, root, callback or {}, entry, _depth)
+
+
+def _mcl_classpath(data, root):
+    sep = os.pathsep
+    entries = []
+    for lib in data.get("libraries") or []:
+        if not _mcl_rules_allow(lib.get("rules")):
+            continue
+        name = lib.get("name", "")
+        if name.count(":") < 2:
+            continue
+        artifact = (lib.get("downloads") or {}).get("artifact")
+        if artifact and artifact.get("path"):
+            entries.append(os.path.join(root, "libraries", *artifact["path"].split("/")))
+        elif not lib.get("natives") or artifact:
+            entries.append(_mcl_library_path(name, root))
+        classifier = _mcl_native_classifier(lib)
+        if classifier:
+            info = ((lib.get("downloads") or {}).get("classifiers") or {}).get(classifier) or {}
+            if info.get("path"):
+                entries.append(os.path.join(root, "libraries", *info["path"].split("/")))
             else:
-                return _orig_parse_single_rule(rule, options)
-
-            host_os = _host_os()
-            host_arch = _host_arch()
-
-            for os_key, os_value in os_spec.items():
-                if os_key == "name":
-                    if os_value == "windows" and host_os != "windows":
-                        return fail_val
-                    elif os_value == "osx" and host_os != "darwin":
-                        return fail_val
-                    elif os_value == "linux" and host_os not in ("linux", "freebsd"):
-                        return fail_val
-                    elif os_value == "freebsd" and host_os != "freebsd":
-                        return fail_val
-                elif os_key == "arch":
-                    val = str(os_value).lower()
-                    if val == "x86" and host_arch != "x86":
-                        return fail_val
-                    elif val in ("x86_64", "amd64", "x64") and host_arch != "x86_64":
-                        return fail_val
-                    elif val in ("arm64", "aarch64") and host_arch != "arm64":
-                        return fail_val
-                    elif val in ("arm32", "arm") and host_arch != "arm32":
-                        return fail_val
-                    elif val == "riscv64" and host_arch != "riscv64":
-                        return fail_val
-                elif os_key == "version":
-                    if not re.match(os_value, _mlib_helper.get_os_version()):
-                        return fail_val
-
-            for features_key in rule.get("features", {}).keys():
-                if features_key == "has_custom_resolution" and not options.get("customResolution", False):
-                    return fail_val
-                elif features_key == "is_demo_user" and not options.get("demo", False):
-                    return fail_val
-                elif features_key == "has_quick_plays_support" and options.get("quickPlayPath") is None:
-                    return fail_val
-                elif features_key == "is_quick_play_singleplayer" and options.get("quickPlaySingleplayer") is None:
-                    return fail_val
-                elif features_key == "is_quick_play_multiplayer" and options.get("quickPlayMultiplayer") is None:
-                    return fail_val
-                elif features_key == "is_quick_play_realms" and options.get("quickPlayRealms") is None:
-                    return fail_val
-
-            return not fail_val
-
-        _mlib_helper.parse_single_rule = _orang_parse_single_rule
-        _orig_get_os_version = _mlib_helper.get_os_version
-
-        def _orang_get_os_version() -> str:
-            if _host_os() == "darwin":
-                mac_v = platform.mac_ver()[0]
-                if mac_v:
-                    return mac_v
-            return _orig_get_os_version()
-
-        _mlib_helper.get_os_version = _orang_get_os_version
-        setattr(_mlib_helper, "_orang_patched", True)
-        _orig_is_supported = _mlib_utils.is_platform_supported
-
-        def _orang_is_platform_supported() -> bool:
-            if _host_os() == "freebsd":
-                return True
-            return _orig_is_supported()
-
-        _mlib_utils.is_platform_supported = _orang_is_platform_supported
-    except Exception as e:
-        print(f"[compat] minecraft_launcher_lib multi-arch patch skipped: {e}")
+                entries.append(_mcl_library_path(f"{name}:{classifier}", root))
+    jar_id = data.get("jar") or data["id"]
+    entries.append(os.path.join(root, "versions", jar_id, f"{jar_id}.jar"))
+    return sep.join(dict.fromkeys(entries))
 
 
-_patch_minecraft_launcher_lib()
+def _mcl_substitute(value, mapping):
+    return re.sub(r"\$\{([^}]+)\}", lambda m: mapping[m.group(1)] if m.group(1) in mapping else m.group(0), value)
+
+
+def _mcl_arguments(items, mapping, options):
+    out = []
+    for item in items or []:
+        if isinstance(item, str):
+            out.append(_mcl_substitute(item, mapping))
+            continue
+        if not _mcl_rules_allow(item.get("rules"), options) or not _mcl_rules_allow(item.get("compatibilityRules"), options):
+            continue
+        value = item.get("value")
+        for v in ([value] if isinstance(value, str) else value or []):
+            out.append(_mcl_substitute(v, mapping))
+    return out
+
+
+def mcl_command(version, minecraft_directory, options):
+    root = str(minecraft_directory)
+    data = mcl_version_data(version, root)
+    options = dict(options or {})
+    natives_dir = options.get("nativesDirectory") or os.path.join(root, "versions", data["id"], "natives")
+    game_dir = options.get("gameDirectory") or root
+    classpath = _mcl_classpath(data, root)
+    index_id = data.get("assets") or (data.get("assetIndex") or {}).get("id") or "legacy"
+    index_path = os.path.join(root, "assets", "indexes", f"{index_id}.json")
+    game_assets = os.path.join(root, "assets", "virtual", index_id)
+    if os.path.isfile(index_path):
+        with contextlib.suppress(Exception):
+            index = _mcl_read_json(index_path)
+            if index.get("map_to_resources"):
+                _mcl_link_assets(root, index_id, os.path.join(game_dir, "resources"))
+            if index.get("virtual") or index.get("map_to_resources"):
+                _mcl_link_assets(root, index_id, game_assets)
+    jar_id = data.get("jar") or data["id"]
+    mapping = {
+        "natives_directory": natives_dir,
+        "launcher_name": options.get("launcherName", "OrangLauncher"),
+        "launcher_version": options.get("launcherVersion", CURRENT_VERSION),
+        "classpath": classpath,
+        "classpath_separator": os.pathsep,
+        "library_directory": os.path.join(root, "libraries"),
+        "primary_jar": os.path.join(root, "versions", jar_id, f"{jar_id}.jar"),
+        "auth_player_name": options.get("username", "Player"),
+        "auth_uuid": options.get("uuid", ""),
+        "auth_access_token": options.get("token", ""),
+        "auth_session": options.get("token", ""),
+        "user_type": options.get("userType", "msa"),
+        "user_properties": options.get("userProperties", "{}"),
+        "version_name": data["id"],
+        "version_type": options.get("versionType") or data.get("type", "release"),
+        "game_directory": game_dir,
+        "assets_root": os.path.join(root, "assets"),
+        "assets_index_name": index_id,
+        "game_assets": game_assets,
+        "resolution_width": str(options.get("resolutionWidth", "854")),
+        "resolution_height": str(options.get("resolutionHeight", "480")),
+    }
+    for key, option in (("clientid", "clientId"), ("auth_xuid", "xuid"), ("quickPlayPath", "quickPlayPath"), ("quickPlaySingleplayer", "quickPlaySingleplayer"), ("quickPlayMultiplayer", "quickPlayMultiplayer"), ("quickPlayRealms", "quickPlayRealms")):
+        if options.get(option) is not None:
+            mapping[key] = str(options[option])
+    command = [options.get("executablePath") or options.get("defaultExecutablePath") or "java"]
+    command += list(options.get("jvmArguments") or [])
+    arguments = data.get("arguments") if isinstance(data.get("arguments"), dict) else {}
+    if arguments.get("jvm"):
+        command += _mcl_arguments(arguments["jvm"], mapping, options)
+    else:
+        command += [f"-Djava.library.path={natives_dir}", "-cp", classpath]
+    if options.get("enableLoggingConfig"):
+        client_log = (data.get("logging") or {}).get("client") or {}
+        if client_log.get("file") and client_log.get("argument"):
+            command.append(client_log["argument"].replace("${path}", os.path.join(root, "assets", "log_configs", client_log["file"]["id"])))
+    command.append(data["mainClass"])
+    if data.get("minecraftArguments"):
+        command += [_mcl_substitute(a, mapping) for a in data["minecraftArguments"].split()]
+        if options.get("customResolution"):
+            command += ["--width", mapping["resolution_width"], "--height", mapping["resolution_height"]]
+        if options.get("demo"):
+            command.append("--demo")
+    else:
+        command += _mcl_arguments(arguments.get("game"), mapping, options)
+    quick_mp = options.get("quickPlayMultiplayer")
+    if quick_mp and "--quickPlayMultiplayer" not in command and not options.get("server"):
+        host, _, port = str(quick_mp).rpartition(":") if re.search(r":\d+$", str(quick_mp)) else (str(quick_mp), "", "")
+        options["server"] = host
+        if port:
+            options["port"] = port
+    if options.get("server"):
+        command += ["--server", str(options["server"])]
+        if options.get("port"):
+            command += ["--port", str(options["port"])]
+    if options.get("disableMultiplayer"):
+        command.append("--disableMultiplayer")
+    if options.get("disableChat"):
+        command.append("--disableChat")
+    return command
+
+
+def mcl_loader_versions(loader):
+    return _mcl_get_json(f"{_MCL_LOADER_META[loader]}/versions/loader")
+
+
+def _mcl_loader_stable(entry):
+    version = entry.get("version", "")
+    return entry.get("stable", True) and "beta" not in version and "pre" not in version and "rc" not in version
+
+
+def mcl_latest_loader_version(loader, mc_version=None):
+    if mc_version:
+        try:
+            entries = [e["loader"] for e in _mcl_get_json(f"{_MCL_LOADER_META[loader]}/versions/loader/{urllib.parse.quote(mc_version)}")]
+        except requests.HTTPError:
+            entries = []
+        if not entries:
+            raise RuntimeError(f"{loader} does not support Minecraft {mc_version}")
+    else:
+        entries = mcl_loader_versions(loader)
+    stable = [e for e in entries if _mcl_loader_stable(e)]
+    return (stable or entries)[0]["version"]
+
+
+def mcl_install_loader(loader, mc_version, minecraft_directory, loader_version=None, callback=None):
+    root = str(minecraft_directory)
+    loader_version = loader_version or mcl_latest_loader_version(loader, mc_version)
+    mcl_install_version(mc_version, root, callback)
+    meta = _MCL_LOADER_META[loader]
+    profile = _mcl_get_json(f"{meta}/versions/loader/{urllib.parse.quote(mc_version)}/{urllib.parse.quote(loader_version)}/profile/json", ttl=0)
+    version_id = profile.get("id") or f"{loader}-loader-{loader_version}-{mc_version}"
+    path = _mcl_version_json_path(root, version_id)
+    _mcl_check_inside(root, path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(profile, f, indent=2)
+    mcl_install_version(version_id, root, callback)
+    return version_id
+
+
+def _mcl_startupinfo():
+    if os.name != "nt":
+        return None
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    info.wShowWindow = subprocess.SW_HIDE
+    return info
+
+
+def _mcl_jar_main_class(path):
+    with zipfile.ZipFile(path) as zf:
+        manifest = zf.read("META-INF/MANIFEST.MF").decode("utf-8", "replace")
+    for line in manifest.splitlines():
+        if line.startswith("Main-Class:"):
+            return line.split(":", 1)[1].strip()
+    raise RuntimeError(f"no Main-Class in {path}")
+
+
+def _mcl_run_java(command, cwd):
+    result = subprocess.run(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", startupinfo=_mcl_startupinfo())
+    if result.returncode != 0:
+        tail = "\n".join((result.stdout or "").strip().splitlines()[-15:])
+        raise RuntimeError(f"{os.path.basename(command[0])} exited with {result.returncode}\n{tail}")
+
+
+def _mcl_ensure_launcher_profiles(root):
+    path = os.path.join(root, "launcher_profiles.json")
+    if not os.path.isfile(path):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"profiles": {}, "settings": {}, "version": 3}, f, indent=2)
+
+
+class _McForge:
+    def _metadata_versions(self):
+        text = _mcl_get(f"{_MCL_FORGE_MAVEN}/maven-metadata.xml").text
+        return re.findall(r"<version>(.*?)</version>", text)
+
+    def get_loader_versions(self, minecraft_version, stable_only=True):
+        prefix = f"{minecraft_version}-"
+        return [v[len(prefix):] for v in self._metadata_versions() if v.startswith(prefix)]
+
+    def get_installed_version(self, minecraft_version, loader_version):
+        return f"{minecraft_version}-forge-{loader_version}"
+
+    def _processors(self, profile, root, tempdir, installer, lzma_path, callback, java):
+        minecraft = profile["minecraft"]
+        variables = {
+            "{MINECRAFT_JAR}": os.path.join(root, "versions", minecraft, f"{minecraft}.jar"),
+            "{MINECRAFT_VERSION}": minecraft,
+            "{LIBRARY_DIR}": os.path.join(root, "libraries"),
+            "{INSTALLER}": installer,
+            "{BINPATCH}": lzma_path,
+            "{SIDE}": "client",
+        }
+        for key, value in (profile.get("data") or {}).items():
+            client = str(value.get("client", ""))
+            if client.startswith("[") and client.endswith("]"):
+                variables["{" + key + "}"] = _mcl_library_path(client[1:-1], root)
+            elif client.startswith("'") and client.endswith("'"):
+                variables["{" + key + "}"] = client[1:-1]
+            elif client.startswith("/"):
+                extracted = os.path.join(tempdir, client.lstrip("/"))
+                with zipfile.ZipFile(installer) as zf, contextlib.suppress(KeyError):
+                    os.makedirs(os.path.dirname(extracted), exist_ok=True)
+                    with zf.open(client.lstrip("/")) as src, open(extracted, "wb") as out:
+                        shutil.copyfileobj(src, out)
+                variables["{" + key + "}"] = extracted
+            else:
+                variables["{" + key + "}"] = client
+        work_root = os.path.join(tempdir, "root")
+        os.makedirs(work_root, exist_ok=True)
+        variables["{ROOT}"] = work_root
+
+        def resolve(value):
+            if value.startswith("[") and value.endswith("]"):
+                return _mcl_library_path(value[1:-1], root)
+            for key, replacement in variables.items():
+                value = value.replace(key, replacement)
+            return value
+
+        processors = [p for p in profile.get("processors") or [] if "client" in p.get("sides", ["client"])]
+        _mcl_cb(callback, "setMax")(max(len(processors), 1))
+        for count, proc in enumerate(processors, 1):
+            outputs = {resolve(k): resolve(v).strip("'") for k, v in (proc.get("outputs") or {}).items()}
+            if outputs and all(_mcl_is_valid(path, sha) for path, sha in outputs.items()):
+                _mcl_cb(callback, "setProgress")(count)
+                continue
+            _mcl_cb(callback, "setStatus")(f"Running processor {proc['jar']}")
+            jar = _mcl_library_path(proc["jar"], root)
+            classpath = os.pathsep.join([_mcl_library_path(c, root) for c in proc.get("classpath") or []] + [jar])
+            command = [java, "-cp", classpath, _mcl_jar_main_class(jar)] + [resolve(a) for a in proc.get("args") or []]
+            _mcl_run_java(command, work_root)
+            _mcl_cb(callback, "setProgress")(count)
+
+    def install(self, minecraft_version, minecraft_directory, callback=None, java=None, loader_version=None):
+        root = str(minecraft_directory)
+        callback = callback or {}
+        java = java or "java"
+        loader_version = loader_version or self.get_loader_versions(minecraft_version)[0]
+        if loader_version.startswith(f"{minecraft_version}-"):
+            loader_version = loader_version[len(minecraft_version) + 1:]
+        full = f"{minecraft_version}-{loader_version}"
+        version_id = self.get_installed_version(minecraft_version, loader_version)
+        mcl_install_version(minecraft_version, root, callback)
+        with tempfile.TemporaryDirectory(prefix="oranglauncher-forge-") as tempdir:
+            installer = os.path.join(tempdir, "installer.jar")
+            _mcl_download(f"{_MCL_FORGE_MAVEN}/{full}/forge-{full}-installer.jar", installer, callback=callback, overwrite=True)
+            lzma_path = os.path.join(tempdir, "client.lzma")
+            with zipfile.ZipFile(installer) as zf:
+                names = set(zf.namelist())
+                profile = json.loads(zf.read("install_profile.json"))
+                if "version.json" in names:
+                    client_json = json.loads(zf.read("version.json"))
+                else:
+                    client_json = profile.get("versionInfo") or {}
+                for name in names:
+                    if name.startswith("maven/") and not name.endswith("/"):
+                        dest = os.path.join(root, "libraries", *name[len("maven/"):].split("/"))
+                        _mcl_check_inside(root, dest)
+                        if not os.path.isfile(dest):
+                            os.makedirs(os.path.dirname(dest), exist_ok=True)
+                            with zf.open(name) as src, open(dest, "wb") as out:
+                                shutil.copyfileobj(src, out)
+                legacy = profile.get("install") or {}
+                if legacy.get("filePath") in names and legacy.get("path"):
+                    dest = _mcl_library_path(legacy["path"], root)
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    with zf.open(legacy["filePath"]) as src, open(dest, "wb") as out:
+                        shutil.copyfileobj(src, out)
+                if "data/client.lzma" in names:
+                    with zf.open("data/client.lzma") as src, open(lzma_path, "wb") as out:
+                        shutil.copyfileobj(src, out)
+            base_version = profile.get("minecraft") or legacy.get("minecraft") or minecraft_version
+            if profile.get("libraries"):
+                _mcl_install_libraries(profile["libraries"], root, os.path.join(tempdir, "natives"), callback)
+            client_json["id"] = version_id
+            client_json.setdefault("inheritsFrom", base_version)
+            path = _mcl_version_json_path(root, version_id)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(client_json, f, indent=2)
+            mcl_install_version(version_id, root, callback)
+            if profile.get("processors"):
+                profile.setdefault("minecraft", base_version)
+                self._processors(profile, root, tempdir, installer, lzma_path, callback, java)
+        jar_path = os.path.join(root, "versions", version_id, f"{version_id}.jar")
+        base_jar = os.path.join(root, "versions", base_version, f"{base_version}.jar")
+        if not os.path.isfile(jar_path) and os.path.isfile(base_jar):
+            shutil.copyfile(base_jar, jar_path)
+        return version_id
+
+
+class _McNeoForge:
+    _LEGACY_MC_VERSION = "1.20.1"
+    _LEGACY_API_URL = "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/forge"
+    _API_URL = "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge"
+
+    @staticmethod
+    def _version_prefix(minecraft_version):
+        if not minecraft_version:
+            return None
+        parts = minecraft_version.split(".")
+        legacy_scheme = parts[0] == "1"
+        comps = parts[1:] if legacy_scheme else parts[:]
+        target = 2 if legacy_scheme else 3
+        if not comps or len(comps) > target:
+            return None
+        comps += ["0"] * (target - len(comps))
+        if not all(c.isdigit() for c in comps):
+            return None
+        return ".".join(comps) + "."
+
+    def get_loader_versions(self, minecraft_version, stable_only=True):
+        if minecraft_version == self._LEGACY_MC_VERSION:
+            url, prefix = self._LEGACY_API_URL, f"{self._LEGACY_MC_VERSION}-"
+        else:
+            url, prefix = self._API_URL, self._version_prefix(minecraft_version)
+            if prefix is None:
+                return []
+        try:
+            versions = [v for v in _mcl_get_json(url).get("versions", []) if v.startswith(prefix)]
+        except Exception as e:
+            print(f"[DEBUG] Failed to fetch NeoForge versions: {e}")
+            return []
+        if stable_only:
+            stable = [v for v in versions if "beta" not in v and "alpha" not in v]
+            if stable:
+                versions = stable
+        versions.reverse()
+        return versions
+
+    def get_installer_url(self, minecraft_version, loader_version):
+        if loader_version.startswith(f"{self._LEGACY_MC_VERSION}-"):
+            return f"https://maven.neoforged.net/releases/net/neoforged/forge/{loader_version}/forge-{loader_version}-installer.jar"
+        return f"https://maven.neoforged.net/releases/net/neoforged/neoforge/{loader_version}/neoforge-{loader_version}-installer.jar"
+
+    def get_installed_version(self, minecraft_version, loader_version):
+        if loader_version.startswith(f"{self._LEGACY_MC_VERSION}-"):
+            return f"{self._LEGACY_MC_VERSION}-forge-{loader_version[len(self._LEGACY_MC_VERSION) + 1:]}"
+        return f"neoforge-{loader_version}"
+
+    def install(self, minecraft_version, minecraft_directory, callback=None, java=None, loader_version=None):
+        root = str(minecraft_directory)
+        callback = callback or {}
+        if not loader_version:
+            versions = self.get_loader_versions(minecraft_version, True) or self.get_loader_versions(minecraft_version, False)
+            if not versions:
+                raise RuntimeError(f"no NeoForge build for Minecraft {minecraft_version}")
+            loader_version = versions[0]
+        mcl_install_version(minecraft_version, root, callback)
+        _mcl_ensure_launcher_profiles(root)
+        with tempfile.TemporaryDirectory(prefix="oranglauncher-neoforge-") as tempdir:
+            installer = os.path.join(tempdir, "installer.jar")
+            _mcl_download(self.get_installer_url(minecraft_version, loader_version), installer, callback=callback, overwrite=True)
+            _mcl_cb(callback, "setStatus")("Running installer")
+            _mcl_run_java([java or "java", "-jar", installer, "--install-client", root], tempdir)
+        version_id = self.get_installed_version(minecraft_version, loader_version)
+        mcl_install_version(version_id, root, callback)
+        return version_id
+
+
+def _NeoforgeCompat():
+    return _McNeoForge()
+
+
+def forge_loader_versions(mc_version):
+    versions = _McForge().get_loader_versions(mc_version, True)
+    return sorted(versions, key=lambda v: [int(n) for n in re.findall(r"\d+", v)], reverse=True)
+
+
+def install_forge(mc_version, minecraft_directory, loader_version, java, callback):
+    lv = loader_version or ""
+    if lv.startswith(f"{mc_version}-"):
+        lv = lv[len(mc_version) + 1:]
+    return _McForge().install(mc_version, minecraft_directory, callback=callback, java=java, loader_version=lv or forge_loader_versions(mc_version)[0])
 
 try:
     from cryptography.fernet import Fernet
@@ -284,82 +1036,6 @@ except Exception:
         QMediaPlayer = QAudioOutput = None
 
 os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "hide"
-_NEOFORGE_COMPAT: List[Any] = [None]
-
-
-def _NeoforgeCompat():
-    if _NEOFORGE_COMPAT[0] is None:
-        if Neoforge is None:
-            raise RuntimeError("minecraft_launcher_lib is required for NeoForge support")
-        class _NeoforgeCompatImpl(Neoforge):
-            _LEGACY_MC_VERSION = "1.20.1"
-            _LEGACY_API_URL = "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/forge"
-            _API_URL = "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge"
-
-            @staticmethod
-            def _version_prefix(minecraft_version):
-                if not minecraft_version:
-                    return None
-                parts = minecraft_version.split(".")
-                legacy_scheme = parts[0] == "1"
-                comps = parts[1:] if legacy_scheme else parts[:]
-                target = 2 if legacy_scheme else 3
-                if not comps or len(comps) > target:
-                    return None
-                comps += ["0"] * (target - len(comps))
-                if not all(c.isdigit() for c in comps):
-                    return None
-                return ".".join(comps) + "."
-
-            def get_loader_versions(self, minecraft_version, stable_only):
-                if minecraft_version == self._LEGACY_MC_VERSION:
-                    url, prefix = self._LEGACY_API_URL, f"{self._LEGACY_MC_VERSION}-"
-                else:
-                    url, prefix = self._API_URL, self._version_prefix(minecraft_version)
-                    if prefix is None:
-                        return []
-                try:
-                    resp = requests.get(url, timeout=15)
-                    resp.raise_for_status()
-                    versions = [v for v in resp.json().get("versions", []) if v.startswith(prefix)]
-                except Exception as e:
-                    print(f"[DEBUG] Failed to fetch NeoForge versions: {e}")
-                    return []
-                if stable_only:
-                    stable = [v for v in versions if "beta" not in v and "alpha" not in v]
-                    if stable:
-                        versions = stable
-                versions.reverse()
-                return versions
-
-            def get_installer_url(self, minecraft_version, loader_version):
-                if loader_version.startswith(f"{self._LEGACY_MC_VERSION}-"):
-                    return (f"https://maven.neoforged.net/releases/net/neoforged/forge/"
-                            f"{loader_version}/forge-{loader_version}-installer.jar")
-                return super().get_installer_url(minecraft_version, loader_version)
-
-            def get_installed_version(self, minecraft_version, loader_version):
-                if loader_version.startswith(f"{self._LEGACY_MC_VERSION}-"):
-                    suffix = loader_version[len(self._LEGACY_MC_VERSION) + 1:]
-                    return f"{self._LEGACY_MC_VERSION}-forge-{suffix}"
-                return super().get_installed_version(minecraft_version, loader_version)
-
-        _NEOFORGE_COMPAT[0] = _NeoforgeCompatImpl
-    return _NEOFORGE_COMPAT[0]()
-
-
-def forge_loader_versions(mc_version):
-    versions = minecraft_launcher_lib.mod_loader.get_mod_loader("forge").get_loader_versions(mc_version, True)
-    return sorted(versions, key=lambda v: [int(n) for n in re.findall(r"\d+", v)], reverse=True)
-
-
-def install_forge(mc_version, minecraft_directory, loader_version, java, callback):
-    forge = minecraft_launcher_lib.mod_loader.get_mod_loader("forge")
-    lv = loader_version or ""
-    if lv.startswith(f"{mc_version}-"):
-        lv = lv[len(mc_version) + 1:]
-    return forge.install(mc_version, minecraft_directory, loader_version=lv or forge_loader_versions(mc_version)[0], callback=callback, java=java)
-
 def _qimage_rgba(source):
     img = QtGui.QImage()
     if isinstance(source, (bytes, bytearray)):
@@ -696,7 +1372,7 @@ class MinecraftInstance:
         return len([d for d in self.saves_dir.iterdir() if d.is_dir()])
     
 # Change this to the current version
-CURRENT_VERSION = "10.0.0"
+CURRENT_VERSION = "10.1.0"
 # If you fork, at least leave some credit in the code, thanks.
 # I'm not getting paid for this. Please don't sell this or use it for profit. 
 # I worked hard on this and I want to keep it free for everyone.
@@ -2873,7 +3549,7 @@ class InstanceManager:
             print(f"Error saving instances: {e}")
     def create_default_instance(self):
         try:
-            versions_data = minecraft_launcher_lib.utils.get_version_list()
+            versions_data = mcl_version_list()
             latest_release = None
             if isinstance(versions_data, dict) and "latest" in versions_data:
                 latest_release = versions_data["latest"]["release"]
@@ -4038,7 +4714,7 @@ def install_optifine(mc_version, minecraft_directory, java_exe, filename=None,
     log(f"[OptiFine] Selected {filename}")
     if progress_fn:
         progress_fn(0, _qt_t("QT_INSTALLING_MC", "Installing Minecraft {version}...").format(version=mc_version))
-    minecraft_launcher_lib.install.install_minecraft_version(mc_version, minecraft_directory)
+    mcl_install_version(mc_version, minecraft_directory)
     if progress_fn:
         progress_fn(50, _qt_t("QT_OPTIFINE_DOWNLOADING", "Downloading OptiFine..."))
     tmp_jar = Path(tempfile.gettempdir()) / filename
@@ -6527,7 +7203,7 @@ class HorizonManager:
             if progress_fn:
                 pct = min(int((int(c) / install_max[0]) * 40), 40)
                 progress_fn(pct, _qt_t("QT_INSTALLING_PCT", "Installing {name}... {percent}%").format(name=f"Minecraft {mc_version}", percent=min(int(int(c) / install_max[0] * 100), 100)))
-        minecraft_launcher_lib.install.install_minecraft_version(mc_version, str(mc_dir), callback={"setProgress": set_prog, "setMax": set_max})
+        mcl_install_version(mc_version, str(mc_dir), callback={"setProgress": set_prog, "setMax": set_max})
         vdata = json.loads(version_json_path.read_text(encoding="utf-8"))
         srv_info = (vdata.get("downloads") or {}).get("server") or {}
         srv_url = srv_info.get("url")
@@ -7648,11 +8324,11 @@ def terminal_launch_game(instance, profile, ram="4G"):
                     version = instance.installed_version_id
                     print(f"[Launcher] Using installed version: {version}")
         print(f"[Launcher] Installing Minecraft {version}...")
-        minecraft_launcher_lib.install.install_minecraft_version(version, minecraft_directory)
+        mcl_install_version(version, minecraft_directory)
         print(f"[Launcher] Starting Minecraft...")
         with contextlib.suppress(Exception):
             apply_video_options(instance)
-        command = minecraft_launcher_lib.command.get_minecraft_command(version, minecraft_directory, options)
+        command = mcl_command(version, minecraft_directory, options)
         command = _apply_launcher_brand_args(command, "OrangLauncher")
         command = strip_server_blocklist(command, instance, instance.version, log_fn=print)
         command = [arg for arg in command if arg != "--sun-misc-unsafe-memory-access=allow"]
@@ -15498,19 +16174,19 @@ class LauncherCore:
                         current_instance.installed_version_id = version
                         self.instance_manager.save_instances()
                     elif mod_loader.lower() == "fabric":
-                        fabric_version = getattr(current_instance, 'loader_version', '') or minecraft_launcher_lib.fabric.get_latest_loader_version()
+                        fabric_version = getattr(current_instance, 'loader_version', '') or mcl_latest_loader_version("fabric", version)
                         if fabric_version:
                             self._safe_append_log(f"[Launcher] Installing Fabric {fabric_version}...")
                             _fab_max = [1]
                             def _fab_set_max(m): _fab_max[0] = max(m, 1)
                             def _fab_progress(c): self._submit_progress_update(min(int((c/_fab_max[0])*100),100), _qt_t("QT_INSTALLING_PCT", "Installing {name}... {percent}%").format(name="Fabric", percent=min(int((c/_fab_max[0])*100),100)))
-                            minecraft_launcher_lib.fabric.install_fabric(
+                            version = mcl_install_loader(
+                                "fabric",
                                 version,
                                 minecraft_directory,
                                 loader_version=fabric_version,
                                 callback={"setStatus": lambda x: self._safe_append_log(f"[Fabric] {x}"), "setProgress": _fab_progress, "setMax": _fab_set_max}
                             )
-                            version = f"fabric-loader-{fabric_version}-{version}"
                             current_instance.installed_version_id = version
                             self.instance_manager.save_instances()
                     elif mod_loader.lower() == "quilt":
@@ -15519,14 +16195,14 @@ class LauncherCore:
                             _qlt_max = [1]
                             def _qlt_set_max(m): _qlt_max[0] = max(m, 1)
                             def _qlt_progress(c): self._submit_progress_update(min(int((c/_qlt_max[0])*100),100), _qt_t("QT_INSTALLING_PCT", "Installing {name}... {percent}%").format(name="Quilt", percent=min(int((c/_qlt_max[0])*100),100)))
-                            quilt_loader = getattr(current_instance, 'loader_version', '') or minecraft_launcher_lib.quilt.get_latest_loader_version()
-                            minecraft_launcher_lib.quilt.install_quilt(
+                            quilt_loader = getattr(current_instance, 'loader_version', '') or None
+                            version = mcl_install_loader(
+                                "quilt",
                                 version,
                                 minecraft_directory,
                                 loader_version=quilt_loader,
                                 callback={"setStatus": lambda x: self._safe_append_log(f"[Quilt] {x}"), "setProgress": _qlt_progress, "setMax": _qlt_set_max}
                             )
-                            version = f"quilt-loader-{quilt_loader}-{version}"
                             current_instance.installed_version_id = version
                             self.instance_manager.save_instances()
                         except Exception as e:
@@ -15578,7 +16254,7 @@ class LauncherCore:
                 with contextlib.suppress(Exception):
                     percent = min(int((current / _install_max[0]) * 100), 100)
                     self._submit_progress_update(percent, _qt_t("QT_INSTALLING_PCT", "Installing {name}... {percent}%").format(name=version, percent=percent))
-            minecraft_launcher_lib.install.install_minecraft_version(version, minecraft_directory, callback={"setProgress": install_progress, "setMax": install_set_max, "setStatus": lambda x: self._safe_append_log(f"[Install] {x}")})
+            mcl_install_version(version, minecraft_directory, callback={"setProgress": install_progress, "setMax": install_set_max, "setStatus": lambda x: self._safe_append_log(f"[Install] {x}")})
             self._submit_progress_update(100, _qt_t("QT_INSTALL_COMPLETE", "Installation complete!"))
             try:
                 apply_video_options(current_instance)
@@ -15592,7 +16268,7 @@ class LauncherCore:
                 if flag not in options['jvmArguments']:
                     options['jvmArguments'].append(flag)
             self._safe_append_log(f"[Launcher] Starting Minecraft...")
-            command = minecraft_launcher_lib.command.get_minecraft_command(version, minecraft_directory, options)
+            command = mcl_command(version, minecraft_directory, options)
             command = _apply_launcher_brand_args(command, "OrangLauncher")
             command = [arg for arg in command if arg != "--sun-misc-unsafe-memory-access=allow"]
             command = strip_server_blocklist(command, current_instance, current_instance.version if current_instance else version, log_fn=self._safe_append_log)
@@ -15677,7 +16353,7 @@ class LauncherCore:
                 self._apply_sharing_for_instance(current_instance)
             if exit_code != 0 and not self.cancel_requested:
                 self.after(0, lambda: self._check_crash_report(minecraft_directory, exit_code, game_log_path if game_log is not None else None))
-        except minecraft_launcher_lib.exceptions.VersionNotFound as e:
+        except VersionNotFound as e:
             bad_ver = str(e)
             try:
                 all_versions = get_available_versions()
@@ -15710,28 +16386,23 @@ class LauncherCore:
                     installed_id = install_forge(instance.version, minecraft_directory, loader_version, java_path,
                                                  {"setStatus": lambda x: self._safe_append_log(f"[Forge] {x}"), "setProgress": _forg2_progress, "setMax": _forg2_set_max})
                 elif loader.lower() == "fabric":
-                    fabric_ver = loader_version or minecraft_launcher_lib.fabric.get_latest_loader_version()
+                    fabric_ver = loader_version or mcl_latest_loader_version("fabric", instance.version)
                     if fabric_ver:
                         _fab2_max = [1]
                         def _fab2_set_max(m): _fab2_max[0] = max(m, 1)
                         def _fab2_progress(c): self._submit_progress_update(min(int((c/_fab2_max[0])*100),100), _qt_t("QT_INSTALLING_PCT", "Installing {name}... {percent}%").format(name="Fabric", percent=min(int((c/_fab2_max[0])*100),100)))
-                        minecraft_launcher_lib.fabric.install_fabric(
+                        installed_id = mcl_install_loader(
+                            "fabric",
                             instance.version,
                             minecraft_directory,
                             loader_version=fabric_ver,
                             callback={"setStatus": lambda x: self._safe_append_log(f"[Fabric] {x}"), "setProgress": _fab2_progress, "setMax": _fab2_set_max}
                         )
-                        installed_id = f"fabric-loader-{fabric_ver}-{instance.version}"
                 elif loader.lower() == "quilt":
                     _qlt2_max = [1]
                     def _qlt2_set_max(m): _qlt2_max[0] = max(m, 1)
                     def _qlt2_progress(c): self._submit_progress_update(min(int((c/_qlt2_max[0])*100),100), _qt_t("QT_INSTALLING_PCT", "Installing {name}... {percent}%").format(name="Quilt", percent=min(int((c/_qlt2_max[0])*100),100)))
-                    minecraft_launcher_lib.quilt.install_quilt(instance.version, minecraft_directory, callback={"setStatus": lambda x: self._safe_append_log(f"[Quilt] {x}"), "setProgress": _qlt2_progress, "setMax": _qlt2_set_max})
-                    try:
-                        quilt_loader = minecraft_launcher_lib.quilt.get_latest_loader_version()
-                        installed_id = f"quilt-loader-{quilt_loader}-{instance.version}"
-                    except Exception:
-                        installed_id = None
+                    installed_id = mcl_install_loader("quilt", instance.version, minecraft_directory, loader_version=loader_version or None, callback={"setStatus": lambda x: self._safe_append_log(f"[Quilt] {x}"), "setProgress": _qlt2_progress, "setMax": _qlt2_set_max})
                 elif loader.lower() == "neoforge":
                     nf = _NeoforgeCompat()
                     nf_loader_ver = loader_version
@@ -16352,7 +17023,7 @@ class QtLauncher(LauncherCore, QtWidgets.QMainWindow):
                 return []
             resp.raise_for_status()
             supported = {v["loader"]["version"] for v in resp.json()}
-            return [v["version"] for v in getattr(minecraft_launcher_lib, loader).get_all_loader_versions() if v["version"] in supported]
+            return [v["version"] for v in mcl_loader_versions(loader) if v["version"] in supported]
         if loader == "optifine":
             return get_optifine_files_for(mc_version)
         return []
@@ -16944,9 +17615,6 @@ def main():
             return
         if not QT_AVAILABLE:
             print("[ui] PySide6 is not installed (pip install PySide6)")
-            sys.exit(1)
-        if minecraft_launcher_lib is None:
-            print("[startup] minecraft_launcher_lib is not installed (pip install -r requirements.txt)")
             sys.exit(1)
         if requests is None:
             print("[startup] requests is not installed (pip install -r requirements.txt)")

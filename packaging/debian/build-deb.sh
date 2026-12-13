@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 VERSION="$(sed -n 's/^CURRENT_VERSION = "\(.*\)"/\1/p' "${REPO_ROOT}/launcher.py" | head -n 1)"
-VERSION="${VERSION:-10.0.0}"
+VERSION="${VERSION:-10.1.0}"
 ARCH=""
 TARBALL=""
 DIST_DIR=""
@@ -110,10 +110,6 @@ if [ "${SOURCE_MODE}" -eq 1 ]; then
 
   cp "${REPO_ROOT}/launcher.py" "${PKG_ROOT}/usr/share/oranglauncher/launcher.py"
   cp -a "${REPO_ROOT}/oranglauncher" "${PKG_ROOT}/usr/share/oranglauncher/oranglauncher"
-  if command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1; then
-    mkdir -p "${PKG_ROOT}/usr/share/oranglauncher/vendor"
-    python3 -m pip install --no-deps --no-compile --target "${PKG_ROOT}/usr/share/oranglauncher/vendor" minecraft_launcher_lib || true
-  fi
   chmod -R a+rX "${PKG_ROOT}/usr/share/oranglauncher"
 
   install -Dm644 "${STAGE_DIR}/assets/oranglauncher.desktop" "${PKG_ROOT}/usr/share/applications/oranglauncher.desktop"
@@ -125,9 +121,6 @@ if [ "${SOURCE_MODE}" -eq 1 ]; then
 #!/bin/sh
 set -eu
 DATADIR="/usr/share/oranglauncher"
-if [ -d "${DATADIR}/vendor" ]; then
-  export PYTHONPATH="${DATADIR}/vendor${PYTHONPATH:+:${PYTHONPATH}}"
-fi
 exec python3 "${DATADIR}/launcher.py" "$@"
 EOF
   chmod 0755 "${PKG_ROOT}/usr/bin/oranglauncher"

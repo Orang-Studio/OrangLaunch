@@ -74,11 +74,8 @@ jobs:
 
       - name: Build with Nuitka (${{ matrix.arch_tag }})
         run: |
-          MLIB_VERSION_TXT=$(python -c "import pathlib, minecraft_launcher_lib; print(pathlib.Path(minecraft_launcher_lib.__file__).parent / 'version.txt')")
           python -m nuitka --standalone \
             --include-data-dir=oranglauncher=oranglauncher \
-            --include-package=minecraft_launcher_lib \
-            --include-data-files="$MLIB_VERSION_TXT=minecraft_launcher_lib/version.txt" \
             --enable-plugin=pyside6 \
             --include-qt-plugins=sensible,multimedia \
             --noinclude-qt-translations \
@@ -160,17 +157,12 @@ jobs:
             --out-dir dist/release
 
           STAGE="$(mktemp -d)"
-          mkdir -p "${STAGE}/vendor"
           cp launcher.py "${STAGE}/launcher.py"
           cp -a oranglauncher "${STAGE}/oranglauncher"
-          python3 -m pip install --no-deps --no-compile --target "${STAGE}/vendor" minecraft_launcher_lib
           cat <<'EOF' > "${STAGE}/launcher.bin"
           #!/bin/sh
           set -eu
           HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-          if [ -d "${HERE}/vendor" ]; then
-            export PYTHONPATH="${HERE}/vendor${PYTHONPATH:+:${PYTHONPATH}}"
-          fi
           exec python3 "${HERE}/launcher.py" "$@"
           EOF
           chmod 0755 "${STAGE}/launcher.bin"
@@ -208,17 +200,12 @@ jobs:
               --out-dir dist/freebsd
 
             STAGE="$(mktemp -d)"
-            mkdir -p "${STAGE}/vendor"
             cp launcher.py "${STAGE}/launcher.py"
             cp -R oranglauncher "${STAGE}/oranglauncher"
-            /usr/local/bin/python3 -m pip install --no-deps --no-compile --target "${STAGE}/vendor" minecraft_launcher_lib
             cat <<'EOF' > "${STAGE}/launcher.bin"
             #!/bin/sh
             set -eu
             HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-            if [ -d "${HERE}/vendor" ]; then
-              export PYTHONPATH="${HERE}/vendor${PYTHONPATH:+:${PYTHONPATH}}"
-            fi
             exec /usr/local/bin/python3 "${HERE}/launcher.py" "$@"
             EOF
             chmod 0755 "${STAGE}/launcher.bin"
@@ -262,14 +249,11 @@ jobs:
 
       - name: Build with Nuitka (macOS ${{ matrix.arch_tag }})
         run: |
-          MLIB_VERSION_TXT=$(python -c "import pathlib, minecraft_launcher_lib; print(pathlib.Path(minecraft_launcher_lib.__file__).parent / 'version.txt')")
           python -m nuitka --mode=app \
             --macos-app-name=OrangLauncher \
             --macos-app-icon=oranglauncher/images/orange.png \
             --macos-signed-app-name=lt.oranges.OrangLauncher \
             --include-data-dir=oranglauncher=oranglauncher \
-            --include-package=minecraft_launcher_lib \
-            --include-data-files="$MLIB_VERSION_TXT=minecraft_launcher_lib/version.txt" \
             --enable-plugin=pyside6 \
             --include-qt-plugins=sensible,multimedia \
             --noinclude-qt-translations \
