@@ -73,14 +73,6 @@ We added support for Minecraft Rust (Made by horizon devs, really thanks! https:
   <img src="https://repology.org/badge/vertical-allrepos/oranglauncher.svg" alt="Packaging status">
 </a>
 
-| | Install |
-|---|---|
-| Arch (AUR) | `yay -S oranglauncher-bin` |
-| Fedora (COPR) | `sudo dnf copr enable adasjusk/oranglauncher && sudo dnf install oranglauncher` |
-| Ubuntu (PPA) | `sudo add-apt-repository ppa:adasjusk/oranglauncher && sudo apt install oranglauncher` |
-| Windows | `OrangLauncher-Windows-<version>.msi` from [Releases](https://github.com/Orang-Studio/OrangLaunch/releases) |
-| Other | `.deb`, `.rpm`, AppImage, macOS `.dmg` and FreeBSD `.pkg` from [Releases](https://github.com/Orang-Studio/OrangLaunch/releases) |
-
 # Info
 - Platforms: Linux/GNU; FreeBSD; Winslop; MacOS
-- Made by human with 🧡, fixed by AI ✨- Python launcher (Linux, FreeBSD, macOS) is in the repo root, Windows .NET app is in `windows/`
+- Made by human with 🧡, fixed by AI ✨
