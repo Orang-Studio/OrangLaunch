@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shell;
@@ -127,16 +128,21 @@ namespace OrangLauncher
             var hwnd = new WindowInteropHelper(window).Handle;
             if (hwnd == IntPtr.Zero) return;
             PendingHelp.Remove(window, out var helpButton);
+            // before Windows 10 the system would draw glass here, so the bar and its buttons are ours
+            var own = WindowsInfo.IsBefore10;
             WindowChrome.SetWindowChrome(window, new WindowChrome
             {
                 CaptionHeight = ModernCaption,
-                GlassFrameThickness = new Thickness(0, ModernCaption, 0, 0),
+                GlassFrameThickness = new Thickness(0, own ? 0 : ModernCaption, 0, 0),
                 ResizeBorderThickness = SystemParameters.WindowResizeBorderThickness,
-                UseAeroCaptionButtons = true,
+                UseAeroCaptionButtons = !own,
                 CornerRadius = new CornerRadius(0)
             });
-            if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } target) target.BackgroundColor = Colors.Transparent;
-            window.Background = Brushes.Transparent;
+            if (!own)
+            {
+                if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } target) target.BackgroundColor = Colors.Transparent;
+                window.Background = Brushes.Transparent;
+            }
             var content = window.Content as UIElement;
             window.Content = null;
             var host = new Border { Child = content };
@@ -147,7 +153,7 @@ namespace OrangLauncher
             RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
             var title = new TextBlock { FontSize = 12, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
             title.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(Window.Title)) { Source = window });
-            var spacer = new FrameworkElement();
+            var spacer = own ? CaptionButtons(window) : new FrameworkElement();
             DockPanel.SetDock(spacer, Dock.Right);
             var bar = new DockPanel { Background = Brushes.Transparent };
             bar.Children.Add(spacer);
@@ -156,6 +162,7 @@ namespace OrangLauncher
             if (helpButton != null)
             {
                 glyph = new TextBlock { Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                if (own) (glyph.Text, glyph.FontFamily, glyph.FontSize) = ("?", new FontFamily("Segoe UI"), 13);
                 help = new Border { Width = 46, Background = Brushes.Transparent, Child = glyph, ToolTip = "Help" };
                 DockPanel.SetDock(help, Dock.Right);
                 WindowChrome.SetIsHitTestVisibleInChrome(help, true);
@@ -185,7 +192,13 @@ namespace OrangLauncher
                 WindowStyleManager.SetDarkTitleBar(hwnd, dark);
                 var fg = dark ? Brushes.White : Brushes.Black;
                 title.Foreground = fg;
+                if (own) PaintOwnBar(window, bar, dark);
                 if (glyph != null) glyph.Foreground = fg;
+            }
+            if (own)
+            {
+                window.Activated += (_, _) => PaintOwnBar(window, bar, ThemeManager.Current != "light");
+                window.Deactivated += (_, _) => PaintOwnBar(window, bar, ThemeManager.Current != "light");
             }
             void Fit()
             {
@@ -193,6 +206,7 @@ namespace OrangLauncher
                 var maximized = window.WindowState == WindowState.Maximized;
                 var edge = SystemParameters.WindowResizeBorderThickness;
                 root.Margin = maximized ? new Thickness(edge.Left + 4, edge.Top + 4, edge.Right + 4, edge.Bottom + 4) : new Thickness(0);
+                if (own) return;
                 if (DwmGetWindowAttribute(hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, out var r, Marshal.SizeOf<RECT>()) != 0 || r.Right <= r.Left) return;
                 spacer.Width = (r.Right - r.Left) / dpi.DpiScaleX;
                 var top = Math.Max(0, r.Top / dpi.DpiScaleY - root.Margin.Top);
@@ -216,6 +230,49 @@ namespace OrangLauncher
             window.Loaded += (_, _) => Fit();
             Theme();
             Fit();
+        }
+        // the colors Windows 10 gives a title bar
+        private static void PaintOwnBar(Window window, DockPanel bar, bool dark)
+        {
+            bar.Background = dark ? (window.IsActive ? Brushes.Black : new SolidColorBrush(Color.FromRgb(0x2B, 0x2B, 0x2B))) : Brushes.White;
+            TextElement.SetForeground(bar, dark ? Brushes.White : Brushes.Black);
+        }
+        private static StackPanel CaptionButtons(Window window)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            void Add(string shape, Action click, bool close = false)
+            {
+                var icon = new System.Windows.Shapes.Path { Width = 10, Height = 10, StrokeThickness = 1, SnapsToDevicePixels = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                RenderOptions.SetEdgeMode(icon, close ? EdgeMode.Unspecified : EdgeMode.Aliased);
+                var button = new Border { Width = 46, Background = Brushes.Transparent, Child = icon };
+                WindowChrome.SetIsHitTestVisibleInChrome(button, true);
+                void Shape() => icon.Data = Geometry.Parse(shape == "" ? (window.WindowState == WindowState.Maximized ? "M0.5,2.5H7.5V9.5H0.5ZM2.5,2.5V0.5H9.5V7.5H7.5" : "M0.5,0.5H9.5V9.5H0.5Z") : shape);
+                void Color(bool over)
+                {
+                    button.Background = !over ? Brushes.Transparent : close ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE8, 0x11, 0x23))
+                        : new SolidColorBrush(ThemeManager.Current == "light" ? System.Windows.Media.Color.FromArgb(0x18, 0, 0, 0) : System.Windows.Media.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
+                    if (over && close) icon.Stroke = Brushes.White;
+                    else icon.SetBinding(System.Windows.Shapes.Shape.StrokeProperty, new System.Windows.Data.Binding { Path = new PropertyPath(TextElement.ForegroundProperty), RelativeSource = System.Windows.Data.RelativeSource.Self });
+                }
+                button.MouseEnter += (_, _) => Color(true);
+                button.MouseLeave += (_, _) => Color(false);
+                button.MouseLeftButtonDown += (_, e) => { button.CaptureMouse(); e.Handled = true; };
+                button.MouseLeftButtonUp += (_, e) =>
+                {
+                    var inside = button.IsMouseCaptured && button.IsMouseOver;
+                    button.ReleaseMouseCapture();
+                    e.Handled = true;
+                    if (inside) click();
+                };
+                window.StateChanged += (_, _) => Shape();
+                Shape();
+                Color(false);
+                row.Children.Add(button);
+            }
+            if (window.ResizeMode != ResizeMode.NoResize) Add("M0,5.5H10", () => window.WindowState = WindowState.Minimized);
+            if (window.ResizeMode is ResizeMode.CanResize or ResizeMode.CanResizeWithGrip) Add("", () => window.WindowState = window.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized);
+            Add("M0,0L10,10M10,0L0,10", window.Close, true);
+            return row;
         }
         private static bool Layout(IntPtr hwnd, out RECT window, out int frame, out int captionBottom)
         {
