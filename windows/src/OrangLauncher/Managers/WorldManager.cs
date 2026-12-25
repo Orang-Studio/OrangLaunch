@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using fNbt;
@@ -108,19 +109,52 @@ namespace OrangLauncher.Managers
                 read += n;
             }
         }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SrvRecord
+        {
+            public IntPtr Next, Name;
+            public ushort Type, DataLength;
+            public uint Flags, Ttl, Reserved;
+            public IntPtr Target;
+            public ushort Priority, Weight, Port, Pad;
+        }
+        private const ushort SrvType = 33;
+        private const int MaxStatusSize = 1 << 21;
+        [DllImport("dnsapi.dll", EntryPoint = "DnsQuery_W", CharSet = CharSet.Unicode)]
+        private static extern int DnsQuery(string name, ushort type, uint options, IntPtr extra, out IntPtr records, IntPtr reserved);
+        [DllImport("dnsapi.dll")]
+        private static extern void DnsRecordListFree(IntPtr records, int freeType);
+        private static (string Host, int Port)? ResolveSrv(string host)
+        {
+            if (System.Net.IPAddress.TryParse(host, out _) || DnsQuery($"_minecraft._tcp.{host}", SrvType, 0, IntPtr.Zero, out var records, IntPtr.Zero) != 0) return null;
+            try
+            {
+                for (var next = records; next != IntPtr.Zero;)
+                {
+                    var record = Marshal.PtrToStructure<SrvRecord>(next);
+                    if (record.Type == SrvType && Marshal.PtrToStringUni(record.Target)?.TrimEnd('.') is { Length: > 0 } target) return (target, record.Port);
+                    next = record.Next;
+                }
+                return null;
+            }
+            finally { DnsRecordListFree(records, 1); }
+        }
         public static async Task<ServerPingResult?> PingAsync(string address, int timeoutMs = 3000)
         {
             var host = address.Trim();
             var port = 25565;
             var colon = host.LastIndexOf(':');
-            if (colon > 0 && int.TryParse(host[(colon + 1)..], out var p)) { port = p; host = host[..colon]; }
+            var hasPort = false;
+            if (colon > 0 && int.TryParse(host[(colon + 1)..], out var p)) { port = p; host = host[..colon]; hasPort = true; }
             try
             {
                 return await Task.Run(() =>
                 {
+                    var target = host;
+                    if (!hasPort && ResolveSrv(host) is { } srv) (target, port) = srv;
                     using var client = new TcpClient();
                     var sw = System.Diagnostics.Stopwatch.StartNew();
-                    if (!client.ConnectAsync(host, port).Wait(timeoutMs)) return null;
+                    if (!client.ConnectAsync(target, port).Wait(timeoutMs)) return null;
                     var latency = sw.ElapsedMilliseconds;
                     client.ReceiveTimeout = timeoutMs;
                     client.SendTimeout = timeoutMs;
@@ -143,6 +177,7 @@ namespace OrangLauncher.Managers
                     ReadVarInt(stream);
                     ReadVarInt(stream);
                     var len = ReadVarInt(stream);
+                    if (len is < 0 or > MaxStatusSize) return null;
                     var buf = new byte[len];
                     ReadExactly(stream, buf);
                     using var doc = JsonDocument.Parse(buf);
