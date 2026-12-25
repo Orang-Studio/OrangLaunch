@@ -12,24 +12,17 @@ namespace OrangLauncher.Managers
     }
     public static class JavaManager
     {
-        private static readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(10) };
         public static event Action<string>? OnProgressChanged;
         public static event Action<int>? OnProgressPercentChanged;
         private static void ReportProgress(string msg) => OnProgressChanged?.Invoke(msg);
         private static void ReportPercent(int pct) => OnProgressPercentChanged?.Invoke(pct);
-        private static readonly Dictionary<(int Major, JavaArchitecture Arch), string> AdoptiumUrls = new()
-        {
-            [(8, JavaArchitecture.X86)] = "https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u472-b08/OpenJDK8U-jre_x86-32_windows_hotspot_8u472b08.zip",
-            [(8, JavaArchitecture.X64)] = "https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u472-b08/OpenJDK8U-jre_x64_windows_hotspot_8u472b08.zip",
-            [(17, JavaArchitecture.X86)] = "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.17%2B10/OpenJDK17U-jre_x86-32_windows_hotspot_17.0.17_10.zip",
-            [(17, JavaArchitecture.X64)] = "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.17%2B10/OpenJDK17U-jre_x64_windows_hotspot_17.0.17_10.zip",
-            [(21, JavaArchitecture.X64)] = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.10%2B7/OpenJDK21U-jre_x64_windows_hotspot_21.0.10_7.zip",
-            [(25, JavaArchitecture.X64)] = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.2%2B10/OpenJDK25U-jre_x64_windows_hotspot_25.0.2_10.zip",
-        };
-
         public static JavaArchitecture PreferredArchitecture
         {
-            get { LoadPreferenceIfNeeded(); return _preferredArchitecture; }
+            get
+            {
+                LoadPreferenceIfNeeded();
+                return Environment.Is64BitOperatingSystem ? _preferredArchitecture : JavaArchitecture.X86;
+            }
             set { _preferredArchitecture = value; SavePreference(); }
         }
         private static JavaArchitecture _preferredArchitecture = JavaArchitecture.X64;
@@ -53,7 +46,10 @@ namespace OrangLauncher.Managers
             catch { }
         }
         public static List<JavaArchitecture> GetAvailableArchitectures(int majorVersion)
-            => Enum.GetValues<JavaArchitecture>().Where(a => AdoptiumUrls.ContainsKey((majorVersion, a))).ToList();
+        {
+            var all = Environment.Is64BitOperatingSystem ? new[] { JavaArchitecture.X86, JavaArchitecture.X64 } : [JavaArchitecture.X86];
+            return all.Where(a => JavaReleases.Exists(majorVersion, a)).ToList();
+        }
         public static JavaArchitecture ResolveArchitecture(int majorVersion, JavaArchitecture? requested = null)
         {
             var want = requested ?? PreferredArchitecture;
@@ -95,48 +91,40 @@ namespace OrangLauncher.Managers
         public static async Task InstallJavaAsync(int majorVersion, JavaArchitecture? architecture = null)
         {
             var arch = ResolveArchitecture(majorVersion, architecture);
-            if (!AdoptiumUrls.TryGetValue((majorVersion, arch), out var url))
-                throw new Exception($"No download URL configured for Java {majorVersion} ({arch})");
+            if (!GetAvailableArchitectures(majorVersion).Contains(arch))
+                throw new Exception(LocalizationManager.T("JAVA_NEEDS_64BIT", "Java {major} needs 64-bit Windows.", ("major", majorVersion)));
+            var label = $"Java {majorVersion} ({ArchSuffix(arch)})";
+            ReportProgress($"Looking up {label}...");
+            ReportPercent(5);
+            var release = await JavaReleases.LatestAsync(majorVersion, arch)
+                ?? throw new Exception(LocalizationManager.T("JAVA_NOT_FOUND", "Could not find a download for Java {major}.", ("major", majorVersion)));
             var installDir = GetJavaDir(majorVersion, arch);
-            if (Directory.Exists(installDir))
-            {
-                try { Directory.Delete(installDir, true); } catch { }
-            }
-            Directory.CreateDirectory(installDir);
-            ReportProgress($"Downloading Java {majorVersion} ({ArchSuffix(arch)})...");
-            ReportPercent(10);
-            var tempZip = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"oranglauncher_java{majorVersion}_{ArchSuffix(arch)}.zip");
+            var stage = $"{installDir}.new";
+            var old = $"{installDir}.old";
+            var zip = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"oranglauncher_java_{Guid.NewGuid():N}.zip");
             try
             {
-                using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
-                response.EnsureSuccessStatusCode();
-                var totalBytes = response.Content.Headers.ContentLength ?? -1;
-                await using var contentStream = await response.Content.ReadAsStreamAsync();
-                await using var fileStream = new FileStream(tempZip, FileMode.Create, FileAccess.Write, FileShare.None);
-                var buffer = new byte[81920];
-                long downloaded = 0;
-                int bytesRead;
-                while ((bytesRead = await contentStream.ReadAsync(buffer)) > 0)
+                ReportProgress($"Downloading {label} {release.Version} from {release.Vendor}...");
+                await Backend.Downloader.GetAsync(release.Url, zip, release.Hash, 0, (done, total) =>
                 {
-                    await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead));
-                    downloaded += bytesRead;
-                    if (totalBytes > 0)
-                    {
-                        var pct = (int)(10 + downloaded * 60.0 / totalBytes);
-                        ReportPercent(pct);
-                    }
-                }
-                ReportProgress($"Extracting Java {majorVersion} ({ArchSuffix(arch)})...");
+                    if (total > 0) ReportPercent((int)(10 + done * 60.0 / total));
+                });
+                ReportProgress($"Extracting {label}...");
                 ReportPercent(75);
-                fileStream.Close();
-                ZipFile.ExtractToDirectory(tempZip, installDir, true);
-                ReportProgress($"Java {majorVersion} ({ArchSuffix(arch)}) installed successfully!");
+                if (Directory.Exists(stage)) Directory.Delete(stage, true);
+                await Task.Run(() => ZipFile.ExtractToDirectory(zip, stage));
+                if (Directory.Exists(old)) Directory.Delete(old, true);
+                // a running game keeps its files open, the move then fails and the old Java stays
+                if (Directory.Exists(installDir)) Directory.Move(installDir, old);
+                Directory.Move(stage, installDir);
+                ReportProgress($"{label} installed successfully!");
                 ReportPercent(100);
-                Debug.WriteLine($"[JavaManager] Java {majorVersion} ({arch}) installed to {installDir}");
             }
             finally
             {
-                try { File.Delete(tempZip); } catch { }
+                foreach (var leftover in new[] { stage, old })
+                    try { if (Directory.Exists(leftover)) Directory.Delete(leftover, true); } catch { }
+                try { File.Delete(zip); } catch { }
             }
         }
         public static void UninstallJava(int majorVersion, JavaArchitecture? architecture = null)
@@ -151,7 +139,7 @@ namespace OrangLauncher.Managers
         public static List<JavaInstallation> GetAllJavaInstallations()
         {
             var results = new List<JavaInstallation>();
-            foreach (var version in new[] { 8, 17, 21, 25 })
+            foreach (var version in GetAvailableVersions())
             {
                 foreach (var arch in GetAvailableArchitectures(version))
                 {
@@ -164,7 +152,7 @@ namespace OrangLauncher.Managers
                         {
                             MajorVersion = version,
                             Path = path,
-                            DisplayName = $"Java {version} ({ArchSuffix(arch)} - Adoptium - Managed)",
+                            DisplayName = $"Java {version} ({ArchSuffix(arch)} - Managed)",
                             IsManaged = true
                         });
                     }
@@ -181,7 +169,7 @@ namespace OrangLauncher.Managers
                             {
                                 MajorVersion = version,
                                 Path = path,
-                                DisplayName = $"Java {version} (Adoptium - Managed)",
+                                DisplayName = $"Java {version} (Managed)",
                                 IsManaged = true
                             });
                         }
@@ -231,6 +219,6 @@ namespace OrangLauncher.Managers
             }
             return results;
         }
-        public static int[] GetAvailableVersions() => [8, 17, 21, 25];
+        public static int[] GetAvailableVersions() => JavaReleases.MajorsFor(WindowsInfo.Version);
     }
 }

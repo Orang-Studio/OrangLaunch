@@ -44,7 +44,8 @@ namespace OrangLauncher.Managers
             <= 8 => 8,
             <= 17 => 17,
             <= 21 => 21,
-            _ => 25
+            <= 25 => 25,
+            _ => 27
         };
         public static int? ProbeMajor(string javaExe)
         {
@@ -53,21 +54,7 @@ namespace OrangLauncher.Managers
                 var bin = Path.GetDirectoryName(javaExe);
                 var home = bin == null ? null : Path.GetDirectoryName(bin);
                 if (home == null) return null;
-                var release = Path.Combine(home, "release");
-                if (File.Exists(release))
-                {
-                    foreach (var line in File.ReadAllLines(release))
-                    {
-                        if (!line.StartsWith("JAVA_VERSION=")) continue;
-                        var v = line["JAVA_VERSION=".Length..].Trim('"');
-                        var parts = v.Split('.', '_', '+', '-');
-                        if (parts.Length > 0 && int.TryParse(parts[0], out var first))
-                        {
-                            if (first == 1 && parts.Length > 1 && int.TryParse(parts[1], out var second)) return second;
-                            return first;
-                        }
-                    }
-                }
+                if (JavaReleases.Installed(javaExe) is { } known) return known.Major;
                 var name = home.ToLowerInvariant();
                 var m = Regex.Match(name, @"(?:jdk|jre|java)[-_]?(?:1\.)?(\d+)");
                 if (m.Success && int.TryParse(m.Groups[1].Value, out var guess)) return guess;
@@ -91,7 +78,8 @@ namespace OrangLauncher.Managers
             if (!string.IsNullOrEmpty(javaHome)) roots.Add(Path.Combine(javaHome, "bin"));
             roots.Add(Path.Combine(PlatformPaths.GetMinecraftDir(), "runtime"));
             roots.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".minecraft", "runtime"));
-            var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            // a 32 bit program gets the x86 folder for both
+            var pf = Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
             var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             foreach (var vendor in new[] { "Java", "Eclipse Adoptium", "AdoptOpenJDK", "Zulu", "Microsoft", "BellSoft", "Amazon Corretto" })
@@ -126,8 +114,9 @@ namespace OrangLauncher.Managers
             var target = DownloadableMajor(major);
             var managed = JavaManager.GetJavaPath(target);
             if (managed != null && (ProbeMajor(managed) ?? target) == target && (target == major || major == 16)) return managed;
-            var all = FindAll();
-            var exact = all.FirstOrDefault(j => j.Major == major || (major == 16 && j.Major == 17));
+            var all = FindAll().Where(j => CanRun(j.Path)).ToList();
+            var exact = all.Where(j => j.Major == major || (major == 16 && j.Major == 17))
+                .OrderByDescending(j => !JavaReleases.IsVulnerable(j.Path)).ThenByDescending(j => JavaReleases.Installed(j.Path)).FirstOrDefault();
             if (exact.Path != null) return exact.Path;
             if (major >= 16 && !exactOnly)
             {
@@ -139,9 +128,9 @@ namespace OrangLauncher.Managers
         public static async Task<string> EnsureAsync(int major, Action<string>? log = null)
         {
             var found = Find(major, exactOnly: true);
-            if (found != null) return found;
             var target = DownloadableMajor(major);
-            log?.Invoke($"[Java] Java {major} not found, downloading Java {target} from Adoptium...");
+            if (found != null && !await NeedsUpdateAsync(found, target, log)) return found;
+            if (found == null) log?.Invoke($"[Java] Java {major} not found, downloading Java {target}...");
             try
             {
                 await JavaManager.InstallJavaAsync(target);
@@ -152,5 +141,28 @@ namespace OrangLauncher.Managers
             {
                 log?.Invoke($"[Java] Download failed: {ex.Message}");
             }
-            return Find(major) ?? throw new Exception($"Java {target} could not be installed");
+            return found ?? Find(major) ?? throw new Exception(LocalizationManager.T("JAVA_INSTALL_FAILED", "Java {major} could not be installed. Check your internet connection and try again.", ("major", target)));
+        }
+        private static async Task<bool> NeedsUpdateAsync(string javaExe, int major, Action<string>? log)
+        {
+            var version = JavaReleases.Installed(javaExe);
+            var vulnerable = JavaReleases.IsVulnerable(javaExe);
+            var managed = javaExe.StartsWith(JavaManager.GetJavaInstallDir(), StringComparison.OrdinalIgnoreCase);
+            if (version == null || (!managed && !vulnerable)) return false;
+            var latest = await JavaReleases.LatestAsync(major, JavaManager.ResolveArchitecture(major));
+            if (latest == null || latest.Version <= version) return false;
+            log?.Invoke($"[Java] Updating Java {version} to {latest.Version}{(vulnerable ? " because of CVE-2026-114938" : "")}...");
+            return true;
+        }
+        // a 64 bit Java cannot start on 32 bit Windows
+        private static bool CanRun(string javaExe)
+            => Environment.Is64BitOperatingSystem || Backend.MinecraftLauncher.Is32BitJava(javaExe);
+        // null when the game can run here, else the reason
+        public static string? WhyUnsupported(string mcVersion, int java, Version? windows = null, bool? is64Bit = null)
+        {
+            if (java > 21 && !(is64Bit ?? Environment.Is64BitOperatingSystem))
+                return LocalizationManager.T("GAME_NEEDS_64BIT", "Minecraft {version} needs 64-bit Windows.", ("version", mcVersion));
+            if (java > 25 && (windows ?? WindowsInfo.Version).Major < 10)
+                return LocalizationManager.T("GAME_NEEDS_WINDOWS_10", "Minecraft {version} needs Windows 10 or newer.", ("version", mcVersion));
+            return null;
 }   }   }
