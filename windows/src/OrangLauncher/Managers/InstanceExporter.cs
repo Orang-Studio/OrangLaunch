@@ -27,7 +27,7 @@ namespace OrangLauncher.Managers
             {
                 using var zf = ZipFile.Open(outPath, ZipArchiveMode.Create);
                 var e = zf.CreateEntry("instance.json");
-                await using (var w = new StreamWriter(e.Open())) await w.WriteAsync(instanceJson);
+                using (var w = new StreamWriter(e.Open())) await w.WriteAsync(instanceJson);
                 for (int i = 0; i < files.Count; i++)
                 {
                     zf.CreateEntryFromFile(files[i].Path, files[i].Rel, CompressionLevel.Optimal);
@@ -46,8 +46,7 @@ namespace OrangLauncher.Managers
                 sb.AppendLine($"name = \"{instance.Name.Replace("\"", "\\\"")}\"");
                 sb.AppendLine("version = \"0.1.0\"");
                 sb.AppendLine($"game = \"{HorizonClient.DefaultGameVersion}\"");
-                var modsDir = instance.ModsDir;
-                if (Directory.Exists(modsDir))
+                foreach (var modsDir in new[] { instance.ModsDir, instance.NativeModsDir }.Where(Directory.Exists))
                 {
                     foreach (var hmod in Directory.GetFiles(modsDir, "*.hmod"))
                     {
@@ -65,13 +64,13 @@ namespace OrangLauncher.Managers
                     }
                 }
                 var te = zf.CreateEntry("horizon-modpack.toml");
-                await using (var w = new StreamWriter(te.Open())) await w.WriteAsync(sb.ToString());
+                using (var w = new StreamWriter(te.Open())) await w.WriteAsync(sb.ToString());
                 for (int i = 0; i < files.Count; i++)
                 {
                     var (rel, path) = files[i];
                     if (!rel.StartsWith(mcRoot, StringComparison.OrdinalIgnoreCase)) continue;
                     var sub = rel[mcRoot.Length..];
-                    if (sub.StartsWith("horizon-mods/", StringComparison.OrdinalIgnoreCase) && sub.EndsWith(".hmod", StringComparison.OrdinalIgnoreCase))
+                    if ((sub.StartsWith("horizon-mods/", StringComparison.OrdinalIgnoreCase) || sub.StartsWith($"{HorizonClient.NativeModsFolder}/", StringComparison.OrdinalIgnoreCase)) && sub.EndsWith(".hmod", StringComparison.OrdinalIgnoreCase))
                         continue;
                     zf.CreateEntryFromFile(path, "overrides/" + sub, CompressionLevel.Optimal);
                     progress?.Invoke(i + 1, files.Count, rel);
@@ -128,10 +127,10 @@ namespace OrangLauncher.Managers
                     };
                     index["orangpack"] = orang;
                     var oe = zf.CreateEntry(ModpackImporter.OrangpackIndex);
-                    await using (var w = new StreamWriter(oe.Open())) await w.WriteAsync(index.ToJsonString(jsonOptions));
+                    using (var w = new StreamWriter(oe.Open())) await w.WriteAsync(index.ToJsonString(jsonOptions));
                 }
                 var me = zf.CreateEntry("modrinth.index.json");
-                await using (var w = new StreamWriter(me.Open())) await w.WriteAsync(index.ToJsonString(jsonOptions));
+                using (var w = new StreamWriter(me.Open())) await w.WriteAsync(index.ToJsonString(jsonOptions));
                 if (!string.IsNullOrEmpty(instance.Icon) && File.Exists(instance.Icon))
                     zf.CreateEntryFromFile(instance.Icon, "icon" + Path.GetExtension(instance.Icon).ToLowerInvariant());
                 for (int i = 0; i < files.Count; i++)

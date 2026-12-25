@@ -8,21 +8,21 @@ namespace OrangLauncher.Managers
         public List<ModInfo> GetMods(string modsPath)
         {
             var mods = new List<ModInfo>();
+            if (HorizonClient.IsModsFolder(modsPath)) mods.AddRange(GetMods(HorizonClient.NativeFolderFor(modsPath)));
             if (!Directory.Exists(modsPath)) return mods;
             var files = Directory.GetFiles(modsPath, "*.*")
                 .Where(f => f.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) ||
                             f.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase) ||
                             f.EndsWith(".hmod", StringComparison.OrdinalIgnoreCase) ||
                             f.EndsWith(".hmod.disabled", StringComparison.OrdinalIgnoreCase));
-            var isHorizonMods = string.Equals(Path.GetFileName(modsPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), "horizon-mods", StringComparison.OrdinalIgnoreCase);
+            var isNative = Path.GetFileName(modsPath) == HorizonClient.NativeModsFolder;
+            var isHorizonMods = isNative || HorizonClient.IsModsFolder(modsPath);
             var instanceDir = Directory.GetParent(modsPath)?.FullName ?? modsPath;
             foreach (var file in files)
             {
                 var fi = new FileInfo(file);
                 var enabled = !file.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
-                string displayName = Path.GetFileNameWithoutExtension(file)
-                    .Replace(".jar", "", StringComparison.OrdinalIgnoreCase)
-                    .Replace(".hmod", "", StringComparison.OrdinalIgnoreCase);
+                string displayName = System.Text.RegularExpressions.Regex.Replace(Path.GetFileNameWithoutExtension(file), @"\.(jar|hmod)$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                 if (file.EndsWith(".hmod", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".hmod.disabled", StringComparison.OrdinalIgnoreCase))
                 {
                     var hm = HorizonClient.ReadHmodMetadata(file);
@@ -36,7 +36,7 @@ namespace OrangLauncher.Managers
                 }
                 mods.Add(new ModInfo
                 {
-                    Name = displayName,
+                    Name = isNative ? $"{displayName} [{LocalizationManager.GetString("QT_HORIZON_KIND_NATIVE", "Native")}]" : displayName,
                     Path = file,
                     Size = FormatSize(fi.Length),
                     IsEnabled = enabled
@@ -63,7 +63,9 @@ namespace OrangLauncher.Managers
             int added = 0;
             foreach (var file in files)
             {
-                var destPath = Path.Combine(modsPath, Path.GetFileName(file));
+                var folder = HorizonClient.IsModsFolder(modsPath) && HorizonClient.ReadHmodMetadata(file) is { IsNative: true } ? HorizonClient.NativeFolderFor(modsPath) : modsPath;
+                Directory.CreateDirectory(folder);
+                var destPath = Path.Combine(folder, Path.GetFileName(file));
                 if (string.Equals(Path.GetFullPath(file), Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase)) continue;
                 File.Copy(file, destPath, true);
                 added++;
@@ -74,8 +76,13 @@ namespace OrangLauncher.Managers
         {
             foreach (var mod in mods)
             {
+                var folder = Path.GetDirectoryName(mod.Path)!;
+                if ((HorizonClient.IsModsFolder(folder) || Path.GetFileName(folder) == HorizonClient.NativeModsFolder) && HorizonClient.ReadHmodMetadata(mod.Path) is { } meta)
+                    HorizonClient.RemoveModState(Path.GetDirectoryName(folder)!, meta.Id);
                 if (File.Exists(mod.Path))
                     File.Delete(mod.Path);
+                else if (Directory.Exists(mod.Path))
+                    Directory.Delete(mod.Path, true);
             }
         }
         public void OpenModsFolder(string modsPath)

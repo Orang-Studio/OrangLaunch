@@ -93,7 +93,7 @@ public sealed class HorizonIndex
 
 public sealed record HorizonRating(double Average, int Count);
 
-public sealed record HorizonHmodMeta(string Id, string Name, string Version, string Description, string Api, string Side);
+public sealed record HorizonHmodMeta(string Id, string Name, string Version, string Description, string Api, string Side, bool IsNative = false);
 
 public static class HorizonClient
 {
@@ -341,7 +341,7 @@ public static class HorizonClient
         {
             var m = Regex.Match(title, @"(\d{4}-\d{2}-\d{2})");
             if (m.Success) datePart = m.Groups[1].Value;
-            var parts = title.Split(['·', '-', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var parts = title.Split(['·', '-', ' '], StringSplitOptions.RemoveEmptyEntries);
             var last = parts.LastOrDefault() ?? "";
             if (last.Length is >= 7 and <= 12 && last.All(Uri.IsHexDigit))
                 commitPart = last;
@@ -428,7 +428,7 @@ public static class HorizonClient
         {
             var line = rawLine.Trim();
             if (line.Length == 0 || line.StartsWith('#')) continue;
-            foreach (var word in LaunchService.SplitArgs(line))
+            foreach (var word in Backend.GameArguments.SplitArgs(line))
             {
                 var eq = word.IndexOf('=');
                 if (eq <= 0) continue;
@@ -469,14 +469,14 @@ public static class HorizonClient
         log?.Invoke($"[Horizon] Downloading {rel.Tag} ({rel.AssetName})...");
         progress?.Invoke(5, $"Downloading Horizon {rel.Tag}...");
 
-        var expectedSha256 = await TryFetchExpectedSha256Async(rel.ChecksumsUrl, rel.AssetName, ct);
+        var expectedSha256 = await FetchExpectedSha256Async(rel, log, ct);
 
         using (var resp = await Http.GetAsync(rel.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct))
         {
             resp.EnsureSuccessStatusCode();
             var total = resp.Content.Headers.ContentLength ?? -1L;
-            await using var src = await resp.Content.ReadAsStreamAsync(ct);
-            await using var dst = new FileStream(tmpZip, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+            using var src = await resp.Content.ReadAsStreamAsync(ct);
+            using var dst = new FileStream(tmpZip, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
             using var sha = SHA256.Create();
 
             var buf = new byte[81920];
@@ -528,27 +528,52 @@ public static class HorizonClient
         log?.Invoke($"[Horizon] Installed {rel.Tag} successfully.");
     }
 
-    private static async Task<string?> TryFetchExpectedSha256Async(string checksumsUrl, string assetName, CancellationToken ct)
+    private const string ReleaseKey = "MU4oiIQcCxkZvbwSjjXs7SySCuM6ywRQ3nGaJYZG0gw=";
+    private static async Task<byte[]?> FetchOrMissingAsync(string url, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(checksumsUrl)) return null;
+        using var resp = await Http.GetAsync(url, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadAsByteArrayAsync();
+    }
+    private static async Task<string?> FetchExpectedSha256Async(HorizonReleaseInfo release, Action<string>? log, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(release.ChecksumsUrl)) return null;
+        var sums = await FetchOrMissingAsync(release.ChecksumsUrl, ct);
+        if (sums == null) return null;
+        if (await FetchOrMissingAsync(release.ChecksumsUrl + ".sig", ct) is { } signature)
+        {
+            if (!IsSignedRelease(release.GithubTag, sums, signature))
+                throw new InvalidDataException("The Horizon release signature is not valid.");
+            log?.Invoke("[Horizon] Release signature is valid.");
+        }
+        foreach (var line in Encoding.UTF8.GetString(sums).Split('\n'))
+        {
+            var parts = line.Trim().Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2 && parts[0].Length == 64 && string.Equals(parts[^1].TrimStart('*'), release.AssetName, StringComparison.OrdinalIgnoreCase))
+                return parts[0].ToLowerInvariant();
+        }
+        return null;
+    }
+    public static bool IsSignedRelease(string tag, byte[] sums, byte[] signature, string publicKey = ReleaseKey)
+    {
+#if NET48
+        throw new PlatformNotSupportedException();
+#else
         try
         {
-            using var resp = await Http.GetAsync(checksumsUrl, ct);
-            if (!resp.IsSuccessStatusCode) return null;
-            var text = await resp.Content.ReadAsStringAsync(ct);
-            foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                var parts = line.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length >= 2)
-                {
-                    var file = parts[^1].TrimStart('*');
-                    if (string.Equals(file, assetName, StringComparison.OrdinalIgnoreCase) && parts[0].Length == 64)
-                        return parts[0].ToLowerInvariant();
-                }
-            }
+            if (signature.Length != 64) signature = Convert.FromBase64String(Encoding.ASCII.GetString(signature).Trim());
+            var message = Encoding.UTF8.GetBytes($"horizon release {tag}\n").Concat(sums).ToArray();
+            var verifier = new Org.BouncyCastle.Crypto.Signers.Ed25519Signer();
+            verifier.Init(false, new Org.BouncyCastle.Crypto.Parameters.Ed25519PublicKeyParameters(Convert.FromBase64String(publicKey)));
+            verifier.BlockUpdate(message, 0, message.Length);
+            return verifier.VerifySignature(signature);
         }
-        catch { }
-        return null;
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            return false;
+        }
+#endif
     }
 
     private static void ExtractArchiveFlattenTop(string zipPath, string destDir)
@@ -599,7 +624,8 @@ public static class HorizonClient
         string instanceMinecraftDir,
         Action<double, string>? progress,
         Action<string>? log,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? customPrepare = null)
     {
         if (IsPrepared(tag))
         {
@@ -611,7 +637,7 @@ public static class HorizonClient
             return;
 
         var versionDir = GetVersionDir(tag);
-        var prepareExe = GetPrepareExePath(tag);
+        var prepareExe = File.Exists(customPrepare) ? customPrepare! : GetPrepareExePath(tag);
         var mcVersion = GetGameVersion(tag);
         var resourcesDir = GetResourcesDir(tag);
         Directory.CreateDirectory(resourcesDir);
@@ -859,8 +885,8 @@ public static class HorizonClient
         var tmp = targetPath + ".part";
         using var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         resp.EnsureSuccessStatusCode();
-        await using (var src = await resp.Content.ReadAsStreamAsync(ct))
-        await using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+        using (var src = await resp.Content.ReadAsStreamAsync(ct))
+        using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
         {
             await src.CopyToAsync(dst, ct);
         }
@@ -957,13 +983,17 @@ public static class HorizonClient
         catch { }
     }
 
-    public static string WriteSessionFile(string instanceMinecraftDir, string username, string uuid, string accessToken, bool isMicrosoft)
+    public static string WriteSessionFile(string instanceMinecraftDir, string session)
     {
         var sessionsDir = Path.Combine(instanceMinecraftDir, "sessions");
         Directory.CreateDirectory(sessionsDir);
-        var randHex = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
-        var sessionPath = Path.Combine(sessionsDir, $"session-{randHex}.json");
+        var sessionPath = Path.Combine(sessionsDir, $"session-{Guid.NewGuid():N}.json");
+        File.WriteAllText(sessionPath, session);
+        return sessionPath;
+    }
 
+    public static string SessionJson(string username, string uuid, string accessToken, bool isMicrosoft)
+    {
         var cleanUuid = (uuid ?? "").Replace("-", "").Trim();
         if (string.IsNullOrEmpty(cleanUuid))
             cleanUuid = Guid.NewGuid().ToString("N");
@@ -976,8 +1006,7 @@ public static class HorizonClient
             xuid = (string?)null
         };
 
-        File.WriteAllText(sessionPath, JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
-        return sessionPath;
+        return JsonSerializer.Serialize(payload);
     }
 
     public static bool HandleStartCrashFallback(string instanceMinecraftDir, int exitCode, IReadOnlyList<string> logLines, Action<string>? log)
@@ -1012,6 +1041,10 @@ public static class HorizonClient
         {return false;}
     }
 
+    public const string NativeModsFolder = "horizon-native-mods";
+    public static bool IsModsFolder(string dir) => string.Equals(Path.GetFileName(dir.TrimEnd('\\', '/')), "horizon-mods", StringComparison.OrdinalIgnoreCase);
+    public static string NativeFolderFor(string modsDir) => Path.Combine(Path.GetDirectoryName(modsDir.TrimEnd('\\', '/'))!, NativeModsFolder);
+
     public static Dictionary<string, bool> ReadModStates(string instanceMinecraftDir)
     {
         var map = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
@@ -1045,14 +1078,38 @@ public static class HorizonClient
     public static void SetModEnabled(string instanceMinecraftDir, string modId, bool enabled)
     {
         if (string.IsNullOrWhiteSpace(modId)) return;
-        Directory.CreateDirectory(instanceMinecraftDir);
+        WriteKeyValues(Path.Combine(instanceMinecraftDir, "horizon-mods.txt"), new Dictionary<string, string> { [$"mod.{modId}"] = enabled ? "true" : "false" });
+    }
+
+    public static void RemoveModState(string instanceMinecraftDir, string modId)
+    {
         var file = Path.Combine(instanceMinecraftDir, "horizon-mods.txt");
+        if (File.Exists(file))
+            File.WriteAllLines(file, File.ReadAllLines(file).Where(l => !l.Trim().StartsWith($"mod.{modId}:", StringComparison.OrdinalIgnoreCase)).ToArray());
+    }
+
+    public static Dictionary<string, string> ReadKeyValues(string file)
+    {
+        var map = new Dictionary<string, string>();
+        if (!File.Exists(file)) return map;
+        foreach (var line in File.ReadAllLines(file))
+        {
+            var parts = line.Split(':', 2);
+            if (parts.Length == 2 && !line.TrimStart().StartsWith("#")) map[parts[0].Trim()] = parts[1].Trim();
+        }
+        return map;
+    }
+
+    public static void WriteKeyValues(string file, Dictionary<string, string> values)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var lines = File.Exists(file) ? File.ReadAllLines(file).ToList() : [];
-        var prefix = $"mod.{modId}:";
-        var replacement = $"mod.{modId}:{(enabled ? "true" : "false")}";
-        var idx = lines.FindIndex(l => l.Trim().StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-        if (idx >= 0) lines[idx] = replacement;
-        else lines.Add(replacement);
+        foreach (var kv in values)
+        {
+            var idx = lines.FindIndex(l => l.Trim().StartsWith(kv.Key + ":", StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0) lines[idx] = $"{kv.Key}:{kv.Value}";
+            else lines.Add($"{kv.Key}:{kv.Value}");
+        }
         File.WriteAllLines(file, lines);
     }
 
@@ -1089,7 +1146,8 @@ public static class HorizonClient
             var desc = fields.GetValueOrDefault("description") ?? "";
             var api = fields.GetValueOrDefault("api") ?? "0.1";
             var side = fields.GetValueOrDefault("side") ?? "both";
-            return new HorizonHmodMeta(id, name, version, desc, api, side);
+            var native = toml!.Split('\n').Any(l => l.TrimStart().StartsWith("[native") || l.TrimStart().StartsWith("native.") || Regex.IsMatch(l, @"^\s*native\s*="));
+            return new HorizonHmodMeta(id, name, version, desc, api, side, native);
         }
         catch
         {
@@ -1121,11 +1179,12 @@ public static class HorizonClient
         try
         {
             var modsDir = Path.Combine(instanceMinecraftDir, "horizon-mods");
-            if (!Directory.Exists(modsDir)) return;
+            var folders = new[] { modsDir, NativeFolderFor(modsDir) }.Where(Directory.Exists).ToList();
+            if (folders.Count == 0) return;
             var index = await GetIndexAsync(false, ct);
             if (index.Revoked.Count == 0) return;
             var revokedHashes = new HashSet<string>(index.Revoked.Select(r => r.Sha256), StringComparer.OrdinalIgnoreCase);
-            foreach (var hmod in Directory.GetFiles(modsDir, "*.hmod"))
+            foreach (var hmod in folders.SelectMany(d => Directory.GetFiles(d, "*.hmod")))
             {
                 var hash = ComputeFileSha256(hmod);
                 var meta = ReadHmodMetadata(hmod);
@@ -1308,13 +1367,17 @@ public static class HorizonClient
         string sort,
         int offset = 0,
         int limit = 20,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string category = "",
+        string kind = "")
     {
         var index = await GetIndexAsync(false, ct);
         var words = (query ?? "")
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
-        var filtered = index.Projects.Where(p => MatchesKind(p.Kind, projectType) && MatchesQuery(p, words));
+        var filtered = index.Projects.Where(p => MatchesKind(p.Kind, projectType) && MatchesQuery(p, words)
+            && (category.Length == 0 || p.Categories.Contains(category))
+            && (kind.Length == 0 || string.Equals(p.Kind, kind, StringComparison.OrdinalIgnoreCase)));
 
         filtered = sort switch
         {
@@ -1328,6 +1391,10 @@ public static class HorizonClient
         var page = all.Skip(Math.Max(0, offset)).Take(Math.Max(1, limit)).ToList();
         return (page, all.Count);
     }
+
+    public static async Task<List<string>> GetCategoriesAsync(string projectType)
+        => (await GetIndexAsync()).Projects.Where(p => MatchesKind(p.Kind, projectType)).SelectMany(p => p.Categories)
+            .Where(c => c.Length > 0).Distinct().OrderBy(c => c, StringComparer.Ordinal).ToList();
 
     private static bool MatchesKind(string projectKind, string requestedType)
     {
@@ -1411,13 +1478,13 @@ public static class HorizonClient
 
         if (version.File.Size > MaxPackageBytes)
             throw new InvalidOperationException($"Package '{project.Name}' exceeds the 64 MiB size limit.");
-        Directory.CreateDirectory(destDir);
-
         var isMod = MatchesKind(project.Kind, "mod");
+        var folder = project.Kind == "native-mod" && IsModsFolder(destDir) ? NativeFolderFor(destDir) : destDir;
+        Directory.CreateDirectory(folder);
         var fileName = isMod
             ? $"{SanitizeTag(project.Id)}.hmod"
             : (!string.IsNullOrWhiteSpace(version.File.Name) ? Path.GetFileName(version.File.Name) : $"{SanitizeTag(project.Id)}.zip");
-        var targetPath = Path.Combine(destDir, fileName);
+        var targetPath = Path.Combine(folder, fileName);
         var tmpPath = targetPath + ".part";
 
         using (var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
@@ -1427,8 +1494,8 @@ public static class HorizonClient
             if (total > MaxPackageBytes)
                 throw new InvalidOperationException($"Package '{project.Name}' exceeds the 64 MiB size limit.");
 
-            await using var src = await resp.Content.ReadAsStreamAsync(ct);
-            await using var dst = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+            using var src = await resp.Content.ReadAsStreamAsync(ct);
+            using var dst = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
             using var sha = SHA256.Create();
             var buf = new byte[81920];
             long readTotal = 0;
@@ -1456,6 +1523,7 @@ public static class HorizonClient
             }
         }
 
+        if (isMod && File.Exists(targetPath)) File.Copy(targetPath, targetPath + ".bak", true);
         File.Move(tmpPath, targetPath, true);
 
         if (isMod && !string.IsNullOrWhiteSpace(instanceMinecraftDir))
