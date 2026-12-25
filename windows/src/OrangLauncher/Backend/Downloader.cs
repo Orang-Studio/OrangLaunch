@@ -121,12 +121,19 @@ namespace OrangLauncher.Backend
             var buffer = new byte[81920];
             long done = 0;
             int read;
-            while ((read = await source.ReadAsync(buffer, 0, buffer.Length, stall.Token)) > 0)
+            try
             {
-                stall.CancelAfter(StallLimit);
-                await target.WriteAsync(buffer, 0, read, ct);
-                done += read;
-                progress?.Invoke(done, total);
+                while ((read = await source.ReadAsync(buffer, 0, buffer.Length, stall.Token)) > 0)
+                {
+                    stall.CancelAfter(StallLimit);
+                    await target.WriteAsync(buffer, 0, read, ct);
+                    done += read;
+                    progress?.Invoke(done, total);
+                }
+            }
+            catch (Exception ex) when (stall.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(ex.Message, ex, stall.Token);
             }
             stall.Token.ThrowIfCancellationRequested();
             if (total >= 0 && done != total)
