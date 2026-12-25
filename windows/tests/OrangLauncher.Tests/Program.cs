@@ -80,6 +80,11 @@ Throws<InvalidDataException>(() => VersionRules.MavenPath("broken"));
 var merged = VersionRules.MergeLibraries([new() { Name = "org.ow2.asm:asm:9.6" }], [new() { Name = "org.ow2.asm:asm:9.3" }, new() { Name = "x:y:1" }]);
 Same(string.Join(" ", merged.Select(l => l.Name)), "org.ow2.asm:asm:9.6 x:y:1");
 
+// old Forge names
+Same(ForgeInstaller.FullForgeVersion(["10.13.4.1614-1.7.10", "10.13.4.1558-1.7.10"], "10.13.4.1614"), "10.13.4.1614-1.7.10");
+Same(ForgeInstaller.FullForgeVersion(["47.4.10", "47.4.1"], "47.4.1"), "47.4.1");
+Same(ForgeInstaller.FullForgeVersion([], "47.4.1"), "47.4.1");
+
 // splitting typed arguments
 Same(string.Join("|", GameArguments.SplitArgs("""-Da=1 "-Dpath=C:\My Games" 'x y' "" z""")), """-Da=1|-Dpath=C:\My Games|x y||z""");
 Same(GameArguments.SplitArgs("  ").Count, 0);
@@ -124,6 +129,43 @@ try
     True(Downloader.IsValid(Path.Combine(home, "file.bin"), hash));
     True(!Downloader.IsValid(Path.Combine(home, "file.bin"), sha1));
     True(!Downloader.IsValid(Path.Combine(home, "missing.bin")));
+
+    // a server that fails twice, then breaks off, then works
+    var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+    listener.Start();
+    var requests = 0;
+    var server = Task.Run(async () =>
+    {
+        while (true)
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            var stream = client.GetStream();
+            await stream.ReadAsync(new byte[4096], 0, 4096);
+            var answer = ++requests <= 2 ? "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                : $"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n{(requests == 3 ? "he" : "hello")}";
+            var bytes = Encoding.ASCII.GetBytes(answer);
+            await stream.WriteAsync(bytes, 0, bytes.Length);
+        }
+    });
+    var url = $"http://127.0.0.1:{((System.Net.IPEndPoint)listener.LocalEndpoint).Port}/file";
+    var downloaded = Path.Combine(home, "download", "file.bin");
+    await Downloader.GetAsync(url, downloaded, hash);
+    Same(File.ReadAllText(downloaded), "hello");
+    Same(requests, 4);
+    var refused = false;
+    try { await Downloader.GetAsync(url, Path.Combine(home, "download", "wrong.bin"), sha1); }
+    catch (InvalidDataException) { refused = true; }
+    True(refused);
+    Same(Directory.GetFiles(Path.Combine(home, "download")).Length, 1);
+    listener.Stop();
+
+    // a Java update that cannot be finished
+    Put(Path.Combine(home, "java", "version"), "old");
+    Throws<DirectoryNotFoundException>(() => JavaManager.SwapFolder(Path.Combine(home, "java.new"), Path.Combine(home, "java"), Path.Combine(home, "java.old")));
+    Same(File.ReadAllText(Path.Combine(home, "java", "version")), "old");
+    Put(Path.Combine(home, "java.new", "version"), "new");
+    JavaManager.SwapFolder(Path.Combine(home, "java.new"), Path.Combine(home, "java"), Path.Combine(home, "java.old"));
+    Same(File.ReadAllText(Path.Combine(home, "java", "version")), "new");
 
     // the list of mods that are on
     var mods = Path.Combine(home, "horizon");
