@@ -82,21 +82,7 @@ namespace OrangLauncher.Managers
         {
             var url = await GetDownloadUrlAsync(version.FileName);
             if (url == null) return null;
-            Directory.CreateDirectory(destDir);
             var dest = Path.Combine(destDir, version.FileName);
-            using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
-            response.EnsureSuccessStatusCode();
-            var total = response.Content.Headers.ContentLength ?? 0;
-            await using var src = await response.Content.ReadAsStreamAsync();
-            await using var dst = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
-            var buffer = new byte[81920];
-            long readTotal = 0;
-            int read;
-            while ((read = await src.ReadAsync(buffer)) > 0)
-            {
-                await dst.WriteAsync(buffer.AsMemory(0, read));
-                readTotal += read;
-                if (total > 0) progress?.Report((double)readTotal / total);
-            }
+            await Backend.Downloader.GetAsync(url, dest, progress: (done, total) => { if (total > 0) progress?.Report((double)done / total); });
             return dest;
 }   }   }

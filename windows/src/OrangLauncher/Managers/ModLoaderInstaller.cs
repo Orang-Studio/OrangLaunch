@@ -85,7 +85,7 @@ namespace OrangLauncher.Managers
                 throw new Exception("OptiFine download failed");
             ReportProgress("Running OptiFine installer...");
             ReportProgressPercent(85);
-            var java = Backend.MinecraftLauncher.FindJava(17);
+            var java = await JavaResolver.EnsureAsync(17, ReportProgress);
             var fullMcPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(minecraftPath));
             var redirectArg = "";
             var canRedirect = Path.GetFileName(fullMcPath).Equals(".minecraft", StringComparison.OrdinalIgnoreCase) &&
@@ -193,7 +193,7 @@ namespace OrangLauncher.Managers
             ReportProgressPercent(10);
             var path = new MinecraftPath(minecraftPath);
             var launcher = new MinecraftLauncher(path);
-            if (!Directory.Exists(Path.Combine(path.Versions, mcVersion)))
+            if (!File.Exists(path.GetVersionJarPath(mcVersion)))
             {
                 ReportProgress("Installing base Minecraft version...");
                 ReportProgressPercent(15);
@@ -240,7 +240,7 @@ namespace OrangLauncher.Managers
             ReportProgressPercent(10);
             var path = new MinecraftPath(minecraftPath);
             var launcher = new MinecraftLauncher(path);
-            if (!Directory.Exists(Path.Combine(path.Versions, mcVersion)))
+            if (!File.Exists(path.GetVersionJarPath(mcVersion)))
             {
                 ReportProgress("Installing base Minecraft version...");
                 ReportProgressPercent(15);
@@ -288,7 +288,7 @@ namespace OrangLauncher.Managers
             var path = new MinecraftPath(minecraftPath);
             var launcher = new MinecraftLauncher(path);
             EnsureLauncherProfilesExist(minecraftPath);
-            if (!Directory.Exists(Path.Combine(path.Versions, mcVersion)))
+            if (!File.Exists(path.GetVersionJarPath(mcVersion)))
             {
                 ReportProgress("Installing base Minecraft version...");
                 ReportProgressPercent(15);

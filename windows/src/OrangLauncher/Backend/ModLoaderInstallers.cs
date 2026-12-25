@@ -3,6 +3,11 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 namespace OrangLauncher.Backend
 {
+    public static class LoaderChoice
+    {
+        public static bool IsStable(string version)
+            => !new[] { "alpha", "beta", "pre", "rc" }.Any(tag => version.Contains(tag, StringComparison.OrdinalIgnoreCase));
+    }
     public class FabricInstaller
     {
         private const string MetaApi = "https://meta.fabricmc.net/v2";
@@ -13,17 +18,21 @@ namespace OrangLauncher.Backend
         }
         public async Task<List<string>> GetLoaderVersionsAsync(string mcVersion)
         {
-            var url = $"{MetaApi}/versions/loader/{mcVersion}";
+            var url = $"{MetaApi}/versions/loader/{Uri.EscapeDataString(mcVersion)}";
             var json = await _http.GetStringAsync(url);
             using var doc = JsonDocument.Parse(json);
             var versions = new List<string>();
+            var stable = new HashSet<string>();
             foreach (var item in doc.RootElement.EnumerateArray())
             {
-                var loaderVersion = item.GetProperty("loader").GetProperty("version").GetString();
-                if (!string.IsNullOrEmpty(loaderVersion))
-                    versions.Add(loaderVersion);
+                var loader = item.GetProperty("loader");
+                var loaderVersion = loader.GetProperty("version").GetString();
+                if (string.IsNullOrEmpty(loaderVersion)) continue;
+                versions.Add(loaderVersion!);
+                if (LoaderChoice.IsStable(loaderVersion!) && !(loader.TryGetProperty("stable", out var flag) && flag.ValueKind == JsonValueKind.False))
+                    stable.Add(loaderVersion!);
             }
-            return versions;
+            return versions.OrderByDescending(stable.Contains).ToList();
         }
         public async Task<string> Install(string mcVersion, MinecraftPath path, string? loaderVersion = null)
         {
@@ -33,7 +42,7 @@ namespace OrangLauncher.Backend
                 loaderVersion = versions.FirstOrDefault()
                     ?? throw new Exception($"No Fabric loader versions found for MC {mcVersion}");
             }
-            var versionJsonUrl = $"{MetaApi}/versions/loader/{mcVersion}/{loaderVersion}/profile/json";
+            var versionJsonUrl = $"{MetaApi}/versions/loader/{Uri.EscapeDataString(mcVersion)}/{Uri.EscapeDataString(loaderVersion!)}/profile/json";
             var versionJson = await _http.GetStringAsync(versionJsonUrl);
             using var doc = JsonDocument.Parse(versionJson);
             var versionId = doc.RootElement.GetProperty("id").GetString()
@@ -55,17 +64,21 @@ namespace OrangLauncher.Backend
         }
         public async Task<List<string>> GetLoaderVersionsAsync(string mcVersion)
         {
-            var url = $"{MetaApi}/versions/loader/{mcVersion}";
+            var url = $"{MetaApi}/versions/loader/{Uri.EscapeDataString(mcVersion)}";
             var json = await _http.GetStringAsync(url);
             using var doc = JsonDocument.Parse(json);
             var versions = new List<string>();
+            var stable = new HashSet<string>();
             foreach (var item in doc.RootElement.EnumerateArray())
             {
-                var loaderVersion = item.GetProperty("loader").GetProperty("version").GetString();
-                if (!string.IsNullOrEmpty(loaderVersion))
-                    versions.Add(loaderVersion);
+                var loader = item.GetProperty("loader");
+                var loaderVersion = loader.GetProperty("version").GetString();
+                if (string.IsNullOrEmpty(loaderVersion)) continue;
+                versions.Add(loaderVersion!);
+                if (LoaderChoice.IsStable(loaderVersion!) && !(loader.TryGetProperty("stable", out var flag) && flag.ValueKind == JsonValueKind.False))
+                    stable.Add(loaderVersion!);
             }
-            return versions;
+            return versions.OrderByDescending(stable.Contains).ToList();
         }
         public async Task<string> Install(string mcVersion, MinecraftPath path, string? loaderVersion = null)
         {
@@ -75,7 +88,7 @@ namespace OrangLauncher.Backend
                 loaderVersion = versions.FirstOrDefault()
                     ?? throw new Exception($"No Quilt loader versions found for MC {mcVersion}");
             }
-            var versionJsonUrl = $"{MetaApi}/versions/loader/{mcVersion}/{loaderVersion}/profile/json";
+            var versionJsonUrl = $"{MetaApi}/versions/loader/{Uri.EscapeDataString(mcVersion)}/{Uri.EscapeDataString(loaderVersion!)}/profile/json";
             var versionJson = await _http.GetStringAsync(versionJsonUrl);
             using var doc = JsonDocument.Parse(versionJson);
             var versionId = doc.RootElement.GetProperty("id").GetString()
@@ -117,515 +130,189 @@ namespace OrangLauncher.Backend
         public async Task<string> Install(string mcVersion, string? forgeVersion = null)
         {
             if (string.IsNullOrEmpty(forgeVersion))
-            {
                 forgeVersion = await GetRecommendedVersionAsync(mcVersion)
                     ?? throw new Exception($"No Forge versions found for MC {mcVersion}");
-            }
             var fullVersion = $"{mcVersion}-{forgeVersion}";
-            var installerUrl = $"{ForgeMavenBase}/{fullVersion}/forge-{fullVersion}-installer.jar";
-            var forgeVersionId = $"{mcVersion}-forge-{forgeVersion}";
-            var minecraftDir = Managers.PlatformPaths.GetMinecraftDir();
-            var versionsDir = Path.Combine(minecraftDir, "versions");
-            var librariesDir = Path.Combine(minecraftDir, "libraries");
-            Directory.CreateDirectory(versionsDir);
-            Directory.CreateDirectory(librariesDir);
-            var tempDir = Path.Combine(Path.GetTempPath(), $"oranglauncher_forge_{fullVersion}");
-            if (Directory.Exists(tempDir))
+            var path = new MinecraftPath(Managers.PlatformPaths.GetMinecraftDir());
+            path.CreateDirectories();
+            using var temp = new InstallerFiles("forge");
+            var installer = temp.Path("installer.jar");
+            await Downloader.GetAsync($"{ForgeMavenBase}/{fullVersion}/forge-{fullVersion}-installer.jar", installer);
+            return await InstallerProfile.InstallAsync(_launcher, path, installer, $"{mcVersion}-forge-{forgeVersion}", mcVersion, temp, OnProgress);
+        }
+    }
+    public sealed class InstallerFiles : IDisposable
+    {
+        public string Root { get; }
+        public InstallerFiles(string name)
+        {
+            Root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"oranglauncher_{name}_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(Root);
+        }
+        public string Path(string relative) => Downloader.Inside(Root, relative);
+        public void Dispose()
+        {
+            try { Directory.Delete(Root, true); } catch { }
+        }
+    }
+    public static class InstallerProfile
+    {
+        public static async Task<string> InstallAsync(MinecraftLauncher launcher, MinecraftPath path, string installer, string versionId, string mcVersion, InstallerFiles temp, Action<string>? onProgress)
+        {
+            JsonObject profile, version;
+            using (var zip = ZipFile.OpenRead(installer))
             {
-                try { Directory.Delete(tempDir, true); } catch { }
+                profile = ReadJson(zip, "install_profile.json") ?? new JsonObject();
+                version = ReadJson(zip, "version.json") ?? profile["versionInfo"]?.DeepClone().AsObject()
+                    ?? throw new Exception("The installer has no version file");
+                foreach (var entry in zip.Entries)
+                    if (entry.FullName.StartsWith("maven/", StringComparison.Ordinal) && entry.Name.Length > 0)
+                        Extract(entry, Downloader.Inside(path.Libraries, entry.FullName["maven/".Length..]), false);
+                var legacy = profile["install"];
+                if (Text(legacy?["filePath"]) is { } legacyFile && Text(legacy?["path"]) is { } legacyName && zip.GetEntry(legacyFile) is { } legacyEntry)
+                    Extract(legacyEntry, LibraryFile(path, legacyName), true);
+                if (zip.GetEntry("data/client.lzma") is { } patch)
+                    Extract(patch, temp.Path("client.lzma"), true);
             }
-            Directory.CreateDirectory(tempDir);
-            var installerPath = Path.Combine(tempDir, $"forge-{fullVersion}-installer.jar");
-            System.Diagnostics.Debug.WriteLine($"[Forge] Downloading installer from {installerUrl}");
-            if (!File.Exists(installerPath))
-            {
-                var data = await _http.GetByteArrayAsync(installerUrl);
-                await File.WriteAllBytesAsync(installerPath, data);
-            }
+            var baseVersion = Text(profile["minecraft"]) ?? Text(profile["install"]?["minecraft"]) ?? mcVersion;
+            version["id"] = versionId;
+            version["inheritsFrom"] ??= baseVersion;
+            var jsonPath = path.GetVersionJsonPath(versionId);
+            Directory.CreateDirectory(Path.GetDirectoryName(jsonPath)!);
+            await File.WriteAllTextAsync(jsonPath, version.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
             try
             {
-                using var zip = ZipFile.OpenRead(installerPath);
-                string? installProfileJson = null;
-                var installProfileEntry = zip.GetEntry("install_profile.json");
-                if (installProfileEntry != null)
-                {
-                    using var stream = installProfileEntry.Open();
-                    using var reader = new StreamReader(stream);
-                    installProfileJson = await reader.ReadToEndAsync();
-                }
-                string actualMcVersion = mcVersion;
-                if (installProfileJson != null)
-                {
-                    using var profileDoc = JsonDocument.Parse(installProfileJson);
-                    var root = profileDoc.RootElement;
-                    if (root.TryGetProperty("minecraft", out var mcProp))
-                    {
-                        actualMcVersion = mcProp.GetString() ?? mcVersion;
-                    }
-                    else if (root.TryGetProperty("install", out var installProp) &&
-                             installProp.TryGetProperty("minecraft", out var mcProp2))
-                    {
-                        actualMcVersion = mcProp2.GetString() ?? mcVersion;
-                    }
-                }
-                string? clientJsonText = null;
-                var versionJsonEntry = zip.GetEntry("version.json");
-                if (versionJsonEntry != null)
-                {
-                    using var stream = versionJsonEntry.Open();
-                    using var reader = new StreamReader(stream);
-                    clientJsonText = await reader.ReadToEndAsync();
-                }
-                else if (installProfileJson != null)
-                {
-                    using var profileDoc = JsonDocument.Parse(installProfileJson);
-                    if (profileDoc.RootElement.TryGetProperty("versionInfo", out var versionInfo))
-                    {
-                        clientJsonText = versionInfo.GetRawText();
-                    }
-                }
-                if (clientJsonText == null)
-                {
-                    throw new Exception("Forge installer does not contain version.json or versionInfo");
-                }
-                var clientJsonNode = JsonNode.Parse(clientJsonText);
-                if (clientJsonNode != null)
-                {
-                    clientJsonNode["id"] = forgeVersionId;
-                }
-                var versionDir = Path.Combine(versionsDir, forgeVersionId);
-                Directory.CreateDirectory(versionDir);
-                var versionJsonPath = Path.Combine(versionDir, $"{forgeVersionId}.json");
-                await File.WriteAllTextAsync(versionJsonPath, clientJsonNode?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) ?? clientJsonText);
-                System.Diagnostics.Debug.WriteLine($"[Forge] Wrote version JSON: {versionJsonPath}");
-                var forgeLibPath = Path.Combine(librariesDir, "net", "minecraftforge", "forge", fullVersion);
-                Directory.CreateDirectory(forgeLibPath);
-                TryExtractFromZip(zip, $"maven/net/minecraftforge/forge/{fullVersion}/forge-{fullVersion}-universal.jar",
-                    Path.Combine(forgeLibPath, $"forge-{fullVersion}-universal.jar"));
-                TryExtractFromZip(zip, $"forge-{fullVersion}-universal.jar",
-                    Path.Combine(forgeLibPath, $"forge-{fullVersion}.jar"));
-                TryExtractFromZip(zip, $"maven/net/minecraftforge/forge/{fullVersion}/forge-{fullVersion}.jar",
-                    Path.Combine(forgeLibPath, $"forge-{fullVersion}.jar"));
-                TryExtractFromZip(zip, $"maven/net/minecraftforge/forge/{fullVersion}/forge-{fullVersion}-client.jar",
-                    Path.Combine(forgeLibPath, $"forge-{fullVersion}-client.jar"));
-                foreach (var entry in zip.Entries)
-                {
-                    if (entry.FullName.StartsWith("maven/") && !string.IsNullOrEmpty(entry.Name))
-                    {
-                        var relativePath = entry.FullName["maven/".Length..];
-                        var destPath = Path.Combine(librariesDir, relativePath.Replace('/', Path.DirectorySeparatorChar));
-                        var destDir = Path.GetDirectoryName(destPath);
-                        if (destDir != null)
-                        {
-                            Directory.CreateDirectory(destDir);
-                            if (!File.Exists(destPath))
-                            {
-                                entry.ExtractToFile(destPath, false);
-                            }
-                        }
-                    }
-                }
-                foreach (var entry in zip.Entries)
-                {
-                    if (entry.FullName.StartsWith("data/") && !string.IsNullOrEmpty(entry.Name))
-                    {
-                        var relativePath = entry.FullName["data/".Length..];
-                        var destPath = Path.Combine(tempDir, relativePath.Replace('/', Path.DirectorySeparatorChar));
-                        var destDir = Path.GetDirectoryName(destPath);
-                        if (destDir != null) Directory.CreateDirectory(destDir);
-                        if (!File.Exists(destPath))
-                        {
-                            entry.ExtractToFile(destPath, false);
-                        }
-                        System.Diagnostics.Debug.WriteLine($"[Forge] Extracted data: {entry.FullName} -> {destPath}");
-                    }
-                }
-                var lzmaPath = Path.Combine(tempDir, "client.lzma");
-                if (installProfileJson != null)
-                {
-                    using var profileDoc = JsonDocument.Parse(installProfileJson);
-                    var root = profileDoc.RootElement;
-                    if (root.TryGetProperty("libraries", out var libs))
-                    {
-                        await InstallLibrariesFromJsonAsync(libs, minecraftDir);
-                    }
-                }
-                using (var clientDoc = JsonDocument.Parse(clientJsonText))
-                {
-                    if (clientDoc.RootElement.TryGetProperty("libraries", out var clientLibs))
-                    {
-                        await InstallLibrariesFromJsonAsync(clientLibs, minecraftDir);
-                    }
-                }
-                if (installProfileJson != null)
-                {
-                    using var profileDoc = JsonDocument.Parse(installProfileJson);
-                    if (profileDoc.RootElement.TryGetProperty("processors", out var processors))
-                    {
-                        await RunForgeProcessorsAsync(profileDoc.RootElement, minecraftDir, tempDir, lzmaPath, installerPath, actualMcVersion, fullVersion, OnProgress);
-                    }
-                }
-                var forgeJarPath = Path.Combine(versionDir, $"{forgeVersionId}.jar");
-                if (!File.Exists(forgeJarPath))
-                {
-                    var baseJarPath = Path.Combine(versionsDir, actualMcVersion, $"{actualMcVersion}.jar");
-                    if (File.Exists(baseJarPath))
-                    {
-                        File.Copy(baseJarPath, forgeJarPath, false);
-                        System.Diagnostics.Debug.WriteLine($"[Forge] Copied base client.jar to {forgeJarPath}");
-                    }
-                }
-                System.Diagnostics.Debug.WriteLine($"[Forge] Installation complete: {forgeVersionId}");
+                if (profile["libraries"] is JsonArray libraries)
+                    await launcher.InstallLibrariesAsync(libraries.Deserialize<List<VersionLibrary>>() ?? []);
+                await launcher.InstallAsync(versionId, new Managers.SyncProgress<InstallerProgressChangedEventArgs>(e => onProgress?.Invoke(e.Name)));
+                await RunProcessorsAsync(profile, path, installer, baseVersion, temp, onProgress);
             }
-            finally
+            catch
             {
-                try { Directory.Delete(tempDir, true); } catch { }
+                // a half finished install must not look installed
+                try { File.Delete(jsonPath); } catch { }
+                throw;
             }
-            return forgeVersionId;
+            return versionId;
         }
-        private static void TryExtractFromZip(ZipArchive zip, string entryName, string destPath)
+        private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+        private static string LibraryFile(MinecraftPath path, string name) => Downloader.Inside(path.Libraries, VersionRules.MavenPath(name));
+        private static JsonObject? ReadJson(ZipArchive zip, string name)
         {
-            var entry = zip.GetEntry(entryName);
-            if (entry != null)
-            {
-                var dir = Path.GetDirectoryName(destPath);
-                if (dir != null) Directory.CreateDirectory(dir);
-                if (!File.Exists(destPath))
-                {
-                    entry.ExtractToFile(destPath, false);
-                }
-                System.Diagnostics.Debug.WriteLine($"[Forge] Extracted: {entryName} -> {destPath}");
-            }
+            if (zip.GetEntry(name) is not { } entry) return null;
+            using var reader = new StreamReader(entry.Open());
+            return JsonNode.Parse(reader.ReadToEnd())?.AsObject();
         }
-        private async Task InstallLibrariesFromJsonAsync(JsonElement librariesArray, string minecraftDir)
+        private static void Extract(ZipArchiveEntry entry, string dest, bool overwrite)
         {
-            var librariesDir = Path.Combine(minecraftDir, "libraries");
-            foreach (var lib in librariesArray.EnumerateArray())
-            {
-                string? name = null;
-                string? url = null;
-                if (lib.TryGetProperty("name", out var nameProp))
-                    name = nameProp.GetString();
-                if (lib.TryGetProperty("downloads", out var downloads) &&
-                    downloads.TryGetProperty("artifact", out var artifact))
-                {
-                    string? artifactPath = null;
-                    string? artifactUrl = null;
-                    if (artifact.TryGetProperty("path", out var pathProp))
-                        artifactPath = pathProp.GetString();
-                    if (artifact.TryGetProperty("url", out var urlProp))
-                        artifactUrl = urlProp.GetString();
-                    if (!string.IsNullOrEmpty(artifactPath))
-                    {
-                        var destPath = Path.Combine(librariesDir, artifactPath.Replace('/', Path.DirectorySeparatorChar));
-                        Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-                        if (!string.IsNullOrEmpty(artifactUrl) && !File.Exists(destPath))
-                        {
-                            try
-                            {
-                                var data = await _http.GetByteArrayAsync(artifactUrl);
-                                await File.WriteAllBytesAsync(destPath, data);
-                            }
-                            catch (Exception ex)
-                            {
-                                System.Diagnostics.Debug.WriteLine($"[Forge] Failed to download library {artifactUrl}: {ex.Message}");
-                            }
-                        }
-                    }
-                }
-                else if (!string.IsNullOrEmpty(name))
-                {
-                    if (lib.TryGetProperty("url", out var libUrlProp))
-                        url = libUrlProp.GetString();
-                    var parts = name.Split(':');
-                    if (parts.Length >= 3)
-                    {
-                        var group = parts[0].Replace('.', '/');
-                        var artifactName = parts[1];
-                        var version = parts[2];
-                        var classifier = parts.Length > 3 ? $"-{parts[3]}" : "";
-                        var fileEnd = "jar";
-                        if (version.Contains('@'))
-                        {
-                            var split = version.Split('@');
-                            version = split[0];
-                            fileEnd = split[1];
-                        }
-                        var fileName = $"{artifactName}-{version}{classifier}.{fileEnd}";
-                        var path = $"{group}/{artifactName}/{version}/{fileName}";
-                        var destPath = Path.Combine(librariesDir, path.Replace('/', Path.DirectorySeparatorChar));
-                        if (!File.Exists(destPath))
-                        {
-                            var baseUrl = url?.TrimEnd('/') ?? "https://libraries.minecraft.net";
-                            var urls = new[]
-                            {
-                                $"{baseUrl}/{path}",
-                                $"https://libraries.minecraft.net/{path}",
-                                $"https://maven.minecraftforge.net/{path}",
-                                $"https://maven.neoforged.net/releases/{path}"
-                            };
-                            foreach (var downloadUrl in urls)
-                            {
-                                try
-                                {
-                                    Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-                                    var data = await _http.GetByteArrayAsync(downloadUrl);
-                                    await File.WriteAllBytesAsync(destPath, data);
-                                    break;
-                                }
-                                catch
-                                {
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            if (!overwrite && File.Exists(dest) && new FileInfo(dest).Length == entry.Length) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            entry.ExtractToFile(dest, true);
         }
-        private async Task RunForgeProcessorsAsync(JsonElement installProfile, string minecraftDir, string tempDir, string lzmaPath, string installerPath, string mcVersion, string forgeFullVersion, Action<string>? onProgress)
+        public static Dictionary<string, string> Variables(JsonObject profile, MinecraftPath path, string installer, string baseVersion, InstallerFiles temp)
         {
-            if (!installProfile.TryGetProperty("processors", out var processors))
-                return;
-            var librariesDir = Path.Combine(minecraftDir, "libraries");
-            var separator = Path.PathSeparator.ToString();
-            var argumentVars = new Dictionary<string, string>
+            var root = temp.Path("root");
+            Directory.CreateDirectory(root);
+            var variables = new Dictionary<string, string>
             {
-                ["{MINECRAFT_JAR}"] = Path.Combine(minecraftDir, "versions", mcVersion, $"{mcVersion}.jar"),
-                ["{INSTALLER}"] = installerPath,
-                ["{BINPATCH}"] = lzmaPath,
-                ["{SIDE}"] = "client"
+                ["{MINECRAFT_JAR}"] = path.GetVersionJarPath(baseVersion),
+                ["{MINECRAFT_VERSION}"] = baseVersion,
+                ["{LIBRARY_DIR}"] = path.Libraries,
+                ["{INSTALLER}"] = installer,
+                ["{BINPATCH}"] = temp.Path("client.lzma"),
+                ["{SIDE}"] = "client",
+                ["{ROOT}"] = root
             };
-            var rootPath = Path.Combine(tempDir, "root");
-            Directory.CreateDirectory(rootPath);
-            argumentVars["{ROOT}"] = rootPath;
-            if (installProfile.TryGetProperty("data", out var dataSection))
+            using var zip = ZipFile.OpenRead(installer);
+            foreach (var (key, data) in profile["data"] as JsonObject ?? new JsonObject())
             {
-                foreach (var dataProp in dataSection.EnumerateObject())
+                var value = Text(data?["client"]) ?? "";
+                if (value.StartsWith("[") && value.EndsWith("]"))
+                    value = LibraryFile(path, value[1..^1]);
+                else if (value.Length > 1 && value.StartsWith("'") && value.EndsWith("'"))
+                    value = value[1..^1];
+                else if (value.StartsWith("/"))
                 {
-                    if (dataProp.Value.TryGetProperty("client", out var clientVal))
-                    {
-                        var clientStr = clientVal.GetString() ?? "";
-                        string resolvedValue;
-                        if (clientStr.StartsWith('[') && clientStr.EndsWith(']'))
-                        {
-                            resolvedValue = ResolveLibraryPath(clientStr[1..^1], librariesDir);
-                        }
-                        else if (clientStr.StartsWith("/data/"))
-                        {
-                            var fileName = clientStr["/data/".Length..];
-                            resolvedValue = Path.Combine(tempDir, fileName);
-                        }
-                        else
-                        {
-                            resolvedValue = clientStr;
-                        }
-                        var key = $"{{{dataProp.Name}}}";
-                        if (!argumentVars.ContainsKey(key))
-                            argumentVars[key] = resolvedValue;
-                    }
+                    var inside = value.TrimStart('/');
+                    value = temp.Path(inside);
+                    if (zip.GetEntry(inside) is { } entry) Extract(entry, value, true);
                 }
+                variables[$"{{{key}}}"] = value;
             }
-            int javaVersion = Managers.JavaResolver.RequiredJavaFor(mcVersion);
-            var javaPath = MinecraftLauncher.FindJava(javaVersion);
-            System.Diagnostics.Debug.WriteLine($"[Forge] Using Java {javaVersion} at: {javaPath}");
-            foreach (var (_, value) in argumentVars)
+            return variables;
+        }
+        public static string Resolve(string value, Dictionary<string, string> variables, MinecraftPath path)
+        {
+            if (value.StartsWith("[") && value.EndsWith("]")) return LibraryFile(path, value[1..^1]);
+            foreach (var (key, replacement) in variables) value = value.Replace(key, replacement);
+            return value;
+        }
+        private static async Task RunProcessorsAsync(JsonObject profile, MinecraftPath path, string installer, string baseVersion, InstallerFiles temp, Action<string>? onProgress)
+        {
+            if (profile["processors"] is not JsonArray { Count: > 0 } processors) return;
+            var variables = Variables(profile, path, installer, baseVersion, temp);
+            var java = await Managers.JavaResolver.EnsureAsync(Managers.JavaResolver.RequiredJavaFor(baseVersion), onProgress);
+            foreach (var processor in processors.OfType<JsonObject>())
             {
-                if (value.Length > 4 && (value.EndsWith(".jar") || value.EndsWith(".zip")))
-                {
-                    var dir = Path.GetDirectoryName(value);
-                    if (!string.IsNullOrEmpty(dir))
-                    {
-                        try { Directory.CreateDirectory(dir); } catch { }
-                    }
-                }
-            }
-            var mcJarPath = argumentVars["{MINECRAFT_JAR}"];
-            if (!File.Exists(mcJarPath))
-            {
-                throw new Exception($"Forge processors require the vanilla client JAR at {mcJarPath} but it was not found. " +
-                    "Please ensure the base Minecraft version is installed first.");
-            }
-            int processorFailures = 0;
-            foreach (var processor in processors.EnumerateArray())
-            {
-                if (processor.TryGetProperty("sides", out var sides))
-                {
-                    bool hasClient = false;
-                    foreach (var side in sides.EnumerateArray())
-                    {
-                        if (side.GetString() == "client") hasClient = true;
-                    }
-                    if (!hasClient) continue;
-                }
-                var jarName = processor.GetProperty("jar").GetString()!;
-                System.Diagnostics.Debug.WriteLine($"[Forge] Running processor {jarName}");
-                string label = jarName.Contains("binarypatcher") ? "Forge: Patching Minecraft client (this may take a few minutes)..."
-                             : jarName.Contains("ForgeAutoRenamingTool") ? "Forge: Remapping Minecraft..."
-                             : jarName.Contains("installertools") ? "Forge: Running installer tools..."
-                             : $"Forge: Running {Path.GetFileName(jarName)}...";
-                onProgress?.Invoke(label);
-                var classpathParts = new List<string>();
-                if (processor.TryGetProperty("classpath", out var classpath))
-                {
-                    foreach (var cp in classpath.EnumerateArray())
-                    {
-                        var cpStr = cp.GetString();
-                        if (cpStr != null)
-                            classpathParts.Add(ResolveLibraryPath(cpStr, librariesDir));
-                    }
-                }
-                classpathParts.Add(ResolveLibraryPath(jarName, librariesDir));
-                var classpathStr = string.Join(separator, classpathParts);
-                var processorJarPath = ResolveLibraryPath(jarName, librariesDir);
-                string mainClass;
-                try
-                {
-                    mainClass = GetJarMainClass(processorJarPath);
-                }
-                catch
-                {
-                    System.Diagnostics.Debug.WriteLine($"[Forge] Could not read main class from {processorJarPath}, skipping");
-                    continue;
-                }
-                var command = new List<string> { javaPath };
-                if (javaVersion >= 9)
-                {
-                    command.Add("--add-opens"); command.Add("java.base/java.util=ALL-UNNAMED");
-                    command.Add("--add-opens"); command.Add("java.base/java.lang=ALL-UNNAMED");
-                    command.Add("--add-opens"); command.Add("java.base/java.lang.reflect=ALL-UNNAMED");
-                    command.Add("--add-opens"); command.Add("java.base/java.io=ALL-UNNAMED");
-                    command.Add("--add-opens"); command.Add("java.base/sun.security.provider=ALL-UNNAMED");
-                }
-                command.Add("-Xmx1g");
-                command.AddRange(new[] { "-cp", classpathStr, mainClass });
-                if (processor.TryGetProperty("args", out var args))
-                {
-                    foreach (var arg in args.EnumerateArray())
-                    {
-                        var argStr = arg.GetString() ?? "";
-                        var resolved = argumentVars.GetValueOrDefault(argStr, argStr);
-                        if (resolved.StartsWith('[') && resolved.EndsWith(']'))
-                        {
-                            command.Add(ResolveLibraryPath(resolved[1..^1], librariesDir));
-                        }
-                        else
-                        {
-                            command.Add(resolved);
-                        }
-                    }
-                }
-                for (int i = 0; i < command.Count; i++)
-                {
-                    foreach (var (key, value) in argumentVars)
-                    {
-                        command[i] = command[i].Replace(key, value);
-                    }
-                }
-                var psi = new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = command[0],
-                    Arguments = string.Join(" ", command.Skip(1).Select(a =>
-                        a.Contains(' ') ? $"\"{a}\"" : a)),
-                    WorkingDirectory = rootPath,
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true
-                };
-                try
-                {
-                    var process = System.Diagnostics.Process.Start(psi);
-                    if (process != null)
-                    {
-                        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-                        var stderrTask = process.StandardError.ReadToEndAsync();
-                        int timeoutMs = jarName.Contains("binarypatcher") ? 600_000 : 120_000;
-                        using var cts = new System.Threading.CancellationTokenSource(timeoutMs);
-                        try
-                        {
-                            await process.WaitForExitAsync(cts.Token);
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            try { process.Kill(); } catch { }
-                            processorFailures++;
-                            System.Diagnostics.Debug.WriteLine($"[Forge] Processor {jarName} timed out after {timeoutMs / 1000}s, killed");
-                            continue;
-                        }
-                        var stdout = await stdoutTask;
-                        var stderr = await stderrTask;
-                        System.Diagnostics.Debug.WriteLine($"[Forge] Processor {jarName} exit code: {process.ExitCode}");
-                        if (!string.IsNullOrWhiteSpace(stdout))
-                            System.Diagnostics.Debug.WriteLine($"[Forge] Processor stdout: {stdout[..Math.Min(500, stdout.Length)]}");
-                        if (!string.IsNullOrWhiteSpace(stderr))
-                            System.Diagnostics.Debug.WriteLine($"[Forge] Processor stderr: {stderr[..Math.Min(500, stderr.Length)]}");
-                        if (process.ExitCode != 0)
-                        {
-                            processorFailures++;
-                            System.Diagnostics.Debug.WriteLine($"[Forge] WARNING: Processor {jarName} failed with exit code {process.ExitCode}");
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    processorFailures++;
-                    System.Diagnostics.Debug.WriteLine($"[Forge] Processor {jarName} failed: {ex.Message}");
-                }
-            }
-            if (processorFailures > 0)
-            {
-                throw new Exception($"Forge installation failed: {processorFailures} processor(s) failed. " +
-                    $"Check debug output for details. Java used: {javaPath} (version {javaVersion})");
+                if (processor["sides"] is JsonArray sides && !sides.Any(side => Text(side) == "client")) continue;
+                var outputs = (processor["outputs"] as JsonObject ?? new JsonObject())
+                    .Select(o => (File: Resolve(o.Key, variables, path), Hash: Resolve(Text(o.Value) ?? "", variables, path).Trim('\''))).ToList();
+                if (outputs.Count > 0 && outputs.All(o => Downloader.IsValid(o.File, o.Hash))) continue;
+                var name = Text(processor["jar"])!;
+                onProgress?.Invoke($"Forge: {name.Split(':')[1]}");
+                var jar = LibraryFile(path, name);
+                var classpath = (processor["classpath"] as JsonArray ?? []).Select(c => LibraryFile(path, Text(c)!)).Append(jar);
+                var arguments = new List<string> { "-Xmx1g", "-cp", string.Join(Path.PathSeparator.ToString(), classpath), MainClass(jar) };
+                arguments.AddRange((processor["args"] as JsonArray ?? []).Select(a => Resolve(Text(a) ?? "", variables, path)));
+                await RunJavaAsync(java, arguments, variables["{ROOT}"], TimeSpan.FromMinutes(20));
             }
         }
-        private static string ResolveLibraryPath(string mavenName, string librariesDir)
+        public static async Task RunJavaAsync(string java, IEnumerable<string> arguments, string workingDirectory, TimeSpan limit)
         {
-            var parts = mavenName.Split(':');
-            if (parts.Length < 3) return mavenName;
-            var group = parts[0].Replace('.', Path.DirectorySeparatorChar);
-            var artifact = parts[1];
-            var version = parts[2];
-            var classifier = parts.Length > 3 ? $"-{parts[3]}" : "";
-            var fileEnd = "jar";
-            if (version.Contains('@'))
+            var psi = new System.Diagnostics.ProcessStartInfo
             {
-                var split = version.Split('@');
-                version = split[0];
-                fileEnd = split[1];
+                FileName = java,
+                WorkingDirectory = workingDirectory,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            foreach (var argument in arguments) psi.ArgumentList.Add(argument);
+            using var process = System.Diagnostics.Process.Start(psi) ?? throw new Exception($"Could not start {java}");
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(limit);
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
             }
-            var fileName = $"{artifact}-{version}{classifier}.{fileEnd}";
-            return Path.Combine(librariesDir, group, artifact, version, fileName);
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(true); } catch { }
+                throw new TimeoutException($"{Path.GetFileName(java)} took too long");
+            }
+            var lines = $"{await stdout}\n{await stderr}".Split('\n').Select(l => l.TrimEnd()).Where(l => l.Length > 0).ToList();
+            if (process.ExitCode != 0)
+                throw new Exception($"{Path.GetFileName(java)} exited with {process.ExitCode}\n{string.Join("\n", lines.Skip(Math.Max(0, lines.Count - 15)))}");
         }
-        private static string GetJarMainClass(string jarPath)
+        private static string MainClass(string jar)
         {
-            using var zip = ZipFile.OpenRead(jarPath);
-            var manifestEntry = zip.GetEntry("META-INF/MANIFEST.MF");
-            if (manifestEntry == null)
-                throw new Exception($"No MANIFEST.MF found in {jarPath}");
-            using var stream = manifestEntry.Open();
-            using var reader = new StreamReader(stream);
-            var manifest = reader.ReadToEnd();
-            foreach (var line in manifest.Split('\n'))
-            {
-                var trimmed = line.Trim();
-                if (trimmed.StartsWith("Main-Class:", StringComparison.OrdinalIgnoreCase))
-                {
-                    return trimmed["Main-Class:".Length..].Trim();
-                }
-            }
-            throw new Exception($"No Main-Class found in {jarPath}");
+            using var zip = ZipFile.OpenRead(jar);
+            using var reader = new StreamReader((zip.GetEntry("META-INF/MANIFEST.MF") ?? throw new Exception($"No manifest in {jar}")).Open());
+            while (reader.ReadLine() is { } line)
+                if (line.StartsWith("Main-Class:", StringComparison.OrdinalIgnoreCase))
+                    return line["Main-Class:".Length..].Trim();
+            throw new Exception($"No Main-Class in {jar}");
         }
     }
     public class NeoForgeInstaller
     {
-        private const string NeoForgeMavenApi = "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge";
         private const string NeoForgeMavenBase = "https://maven.neoforged.net/releases/net/neoforged/neoforge";
         private readonly MinecraftLauncher _launcher;
-        private readonly HttpClient _http;
-        public NeoForgeInstaller(MinecraftLauncher launcher, HttpClient? http = null)
+        public NeoForgeInstaller(MinecraftLauncher launcher)
         {
             _launcher = launcher;
-            _http = http ?? new HttpClient();
         }
         private static void EnsureLauncherProfilesExist(string minecraftDir)
         {
@@ -657,250 +344,23 @@ namespace OrangLauncher.Backend
         }
         public async Task<string> Install(string neoforgeVersion)
         {
-            var minecraftDir = Managers.PlatformPaths.GetMinecraftDir();
-            EnsureLauncherProfilesExist(minecraftDir);
-            bool isLegacy = neoforgeVersion.StartsWith(NeoForgeVersionLoader.LegacyMcVersion + "-");
-            var installerBase = isLegacy
-                ? "https://maven.neoforged.net/releases/net/neoforged/forge"
-                : NeoForgeMavenBase;
-            var installerFilePrefix = isLegacy ? "forge" : "neoforge";
-            var marker = installerFilePrefix;
-            var installerUrl = $"{installerBase}/{neoforgeVersion}/{installerFilePrefix}-{neoforgeVersion}-installer.jar";
-            var tempDir = Path.Combine(Path.GetTempPath(), "oranglauncher_neoforge");
-            Directory.CreateDirectory(tempDir);
-            var installerPath = Path.Combine(tempDir, $"{installerFilePrefix}-{neoforgeVersion}-installer.jar");
-            System.Diagnostics.Debug.WriteLine($"[NeoForge] Downloading installer from {installerUrl}");
-            if (!File.Exists(installerPath))
-            {
-                var data = await _http.GetByteArrayAsync(installerUrl);
-                await File.WriteAllBytesAsync(installerPath, data);
-            }
-            var versionsDir = Path.Combine(minecraftDir, "versions");
-            var existingNeoforgeDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (Directory.Exists(versionsDir))
-            {
-                foreach (var d in Directory.GetDirectories(versionsDir))
-                {
-                    var name = Path.GetFileName(d);
-                    if (name != null && name.Contains(marker, StringComparison.OrdinalIgnoreCase))
-                        existingNeoforgeDirs.Add(name);
-                }
-            }
-            var javaPath = MinecraftLauncher.FindJava(NeoForgeJavaMajor(neoforgeVersion));
-            var psi = new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = javaPath,
-                Arguments = $"-jar \"{installerPath}\" --install-client \"{minecraftDir}\"",
-                WorkingDirectory = tempDir,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-            System.Diagnostics.Debug.WriteLine($"[NeoForge] Running: {psi.FileName} {psi.Arguments}");
-            var process = System.Diagnostics.Process.Start(psi);
-            if (process != null)
-            {
-                var stdoutTask = process.StandardOutput.ReadToEndAsync();
-                var stderrTask = process.StandardError.ReadToEndAsync();
-                var completed = await Task.WhenAny(
-                    process.WaitForExitAsync(),
-                    Task.Delay(TimeSpan.FromMinutes(10))
-                );
-                if (!process.HasExited)
-                {
-                    process.Kill();
-                    throw new Exception("NeoForge installer timed out after 10 minutes");
-                }
-                var stdout = await stdoutTask;
-                var stderr = await stderrTask;
-                System.Diagnostics.Debug.WriteLine($"[NeoForge] Exit code: {process.ExitCode}");
-                if (!string.IsNullOrWhiteSpace(stdout))
-                    System.Diagnostics.Debug.WriteLine($"[NeoForge] Installer stdout: {stdout}");
-                if (!string.IsNullOrWhiteSpace(stderr))
-                    System.Diagnostics.Debug.WriteLine($"[NeoForge] Installer stderr: {stderr}");
-                if (process.ExitCode != 0)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[NeoForge] Installer process failed, attempting manual extraction");
-                    return await ManualInstallNeoForgeAsync(installerPath, neoforgeVersion, minecraftDir);
-                }
-            }
-            try { File.Delete(installerPath); } catch { }
-            var expectedName = isLegacy
-                ? $"{NeoForgeVersionLoader.LegacyMcVersion}-forge-{neoforgeVersion[(NeoForgeVersionLoader.LegacyMcVersion.Length + 1)..]}"
-                : $"neoforge-{neoforgeVersion}";
-            if (Directory.Exists(versionsDir))
-            {
-                var expectedDir = Path.Combine(versionsDir, expectedName);
-                if (Directory.Exists(expectedDir) && File.Exists(Path.Combine(expectedDir, $"{expectedName}.json")))
-                    return expectedName;
-                var newNeoforgeDirs = Directory.GetDirectories(versionsDir)
-                    .Select(Path.GetFileName)
-                    .Where(d => d != null &&
-                        d!.Contains(marker, StringComparison.OrdinalIgnoreCase) &&
-                        !existingNeoforgeDirs.Contains(d!) &&
-                        File.Exists(Path.Combine(versionsDir, d!, $"{d}.json")))
-                    .ToList();
-                if (newNeoforgeDirs.Count > 0)
-                    return newNeoforgeDirs[0]!;
-                var anyValid = Directory.GetDirectories(versionsDir)
-                    .Where(d => Path.GetFileName(d)?.Contains(marker, StringComparison.OrdinalIgnoreCase) == true)
-                    .Where(d => File.Exists(Path.Combine(d, $"{Path.GetFileName(d)}.json")))
-                    .OrderByDescending(d => Directory.GetLastWriteTime(d))
-                    .Select(Path.GetFileName)
-                    .FirstOrDefault();
-                if (anyValid != null) return anyValid;
-            }
-            return expectedName;
-        }
-        private async Task<string> ManualInstallNeoForgeAsync(string installerPath, string neoforgeVersion, string minecraftDir)
-        {
-            var versionsDir = Path.Combine(minecraftDir, "versions");
-            var librariesDir = Path.Combine(minecraftDir, "libraries");
-            var versionId = neoforgeVersion.StartsWith(NeoForgeVersionLoader.LegacyMcVersion + "-")
-                ? $"{NeoForgeVersionLoader.LegacyMcVersion}-forge-{neoforgeVersion[(NeoForgeVersionLoader.LegacyMcVersion.Length + 1)..]}"
-                : $"neoforge-{neoforgeVersion}";
-            using var zip = ZipFile.OpenRead(installerPath);
-            string? clientJsonText = null;
-            var versionJsonEntry = zip.GetEntry("version.json");
-            if (versionJsonEntry != null)
-            {
-                using var stream = versionJsonEntry.Open();
-                using var reader = new StreamReader(stream);
-                clientJsonText = await reader.ReadToEndAsync();
-            }
-            if (clientJsonText == null)
-            {
-                throw new Exception("NeoForge installer does not contain version.json");
-            }
-            var clientJsonNode = JsonNode.Parse(clientJsonText);
-            if (clientJsonNode != null)
-            {
-                clientJsonNode["id"] = versionId;
-            }
-            var versionDir = Path.Combine(versionsDir, versionId);
-            Directory.CreateDirectory(versionDir);
-            var versionJsonPath = Path.Combine(versionDir, $"{versionId}.json");
-            await File.WriteAllTextAsync(versionJsonPath, clientJsonNode?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) ?? clientJsonText);
-            System.Diagnostics.Debug.WriteLine($"[NeoForge] Wrote version JSON: {versionJsonPath}");
-            foreach (var entry in zip.Entries)
-            {
-                if (entry.FullName.StartsWith("maven/") && !string.IsNullOrEmpty(entry.Name))
-                {
-                    var relativePath = entry.FullName["maven/".Length..];
-                    var destPath = Path.Combine(librariesDir, relativePath.Replace('/', Path.DirectorySeparatorChar));
-                    var destDir = Path.GetDirectoryName(destPath);
-                    if (destDir != null)
-                    {
-                        Directory.CreateDirectory(destDir);
-                        if (!File.Exists(destPath))
-                        {
-                            entry.ExtractToFile(destPath, false);
-                        }
-                    }
-                }
-            }
-            using var clientDoc = JsonDocument.Parse(clientJsonText);
-            if (clientDoc.RootElement.TryGetProperty("libraries", out var libs))
-            {
-                await InstallLibrariesFromJsonAsync(libs, minecraftDir);
-            }
-            var installProfileEntry = zip.GetEntry("install_profile.json");
-            if (installProfileEntry != null)
-            {
-                using var stream = installProfileEntry.Open();
-                using var reader = new StreamReader(stream);
-                var installProfileJson = await reader.ReadToEndAsync();
-                using var profileDoc = JsonDocument.Parse(installProfileJson);
-                if (profileDoc.RootElement.TryGetProperty("libraries", out var profileLibs))
-                {
-                    await InstallLibrariesFromJsonAsync(profileLibs, minecraftDir);
-                }
-            }
+            var path = new MinecraftPath(Managers.PlatformPaths.GetMinecraftDir());
+            EnsureLauncherProfilesExist(path.BasePath);
+            const string legacy = NeoForgeVersionLoader.LegacyMcVersion;
+            bool isLegacy = neoforgeVersion.StartsWith(legacy + "-", StringComparison.Ordinal);
+            var installerUrl = isLegacy
+                ? $"https://maven.neoforged.net/releases/net/neoforged/forge/{neoforgeVersion}/forge-{neoforgeVersion}-installer.jar"
+                : $"{NeoForgeMavenBase}/{neoforgeVersion}/neoforge-{neoforgeVersion}-installer.jar";
+            var versionId = isLegacy ? $"{legacy}-forge-{neoforgeVersion[(legacy.Length + 1)..]}" : $"neoforge-{neoforgeVersion}";
+            using var temp = new InstallerFiles("neoforge");
+            var installer = temp.Path("installer.jar");
+            await Downloader.GetAsync(installerUrl, installer);
+            var java = await Managers.JavaResolver.EnsureAsync(NeoForgeJavaMajor(neoforgeVersion));
+            await InstallerProfile.RunJavaAsync(java, ["-jar", installer, "--install-client", path.BasePath], temp.Root, TimeSpan.FromMinutes(20));
+            if (!File.Exists(path.GetVersionJsonPath(versionId)))
+                throw new Exception($"The NeoForge installer did not create {versionId}");
+            await _launcher.InstallAsync(versionId);
             return versionId;
-        }
-        private async Task InstallLibrariesFromJsonAsync(JsonElement librariesArray, string minecraftDir)
-        {
-            var librariesDir = Path.Combine(minecraftDir, "libraries");
-            foreach (var lib in librariesArray.EnumerateArray())
-            {
-                string? name = null;
-                string? url = null;
-                if (lib.TryGetProperty("name", out var nameProp))
-                    name = nameProp.GetString();
-                if (lib.TryGetProperty("downloads", out var downloads) &&
-                    downloads.TryGetProperty("artifact", out var artifact))
-                {
-                    string? artifactPath = null;
-                    string? artifactUrl = null;
-                    if (artifact.TryGetProperty("path", out var pathProp))
-                        artifactPath = pathProp.GetString();
-                    if (artifact.TryGetProperty("url", out var urlProp))
-                        artifactUrl = urlProp.GetString();
-                    if (!string.IsNullOrEmpty(artifactPath) && !string.IsNullOrEmpty(artifactUrl))
-                    {
-                        var destPath = Path.Combine(librariesDir, artifactPath.Replace('/', Path.DirectorySeparatorChar));
-                        if (!File.Exists(destPath))
-                        {
-                            try
-                            {
-                                Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-                                var data = await _http.GetByteArrayAsync(artifactUrl);
-                                await File.WriteAllBytesAsync(destPath, data);
-                            }
-                            catch (Exception ex)
-                            {
-                                System.Diagnostics.Debug.WriteLine($"[NeoForge] Failed to download library {artifactUrl}: {ex.Message}");
-                            }
-                        }
-                    }
-                }
-                else if (!string.IsNullOrEmpty(name))
-                {
-                    if (lib.TryGetProperty("url", out var libUrlProp))
-                        url = libUrlProp.GetString();
-                    var parts = name.Split(':');
-                    if (parts.Length >= 3)
-                    {
-                        var group = parts[0].Replace('.', '/');
-                        var artifactName = parts[1];
-                        var version = parts[2];
-                        var classifier = parts.Length > 3 ? $"-{parts[3]}" : "";
-                        var fileEnd = "jar";
-                        if (version.Contains('@'))
-                        {
-                            var split = version.Split('@');
-                            version = split[0];
-                            fileEnd = split[1];
-                        }
-                        var fileName = $"{artifactName}-{version}{classifier}.{fileEnd}";
-                        var path = $"{group}/{artifactName}/{version}/{fileName}";
-                        var destPath = Path.Combine(librariesDir, path.Replace('/', Path.DirectorySeparatorChar));
-                        if (!File.Exists(destPath))
-                        {
-                            var baseUrl = url?.TrimEnd('/') ?? "https://libraries.minecraft.net";
-                            var urls = new[]
-                            {
-                                $"{baseUrl}/{path}",
-                                $"https://libraries.minecraft.net/{path}",
-                                $"https://maven.neoforged.net/releases/{path}",
-                                $"https://maven.minecraftforge.net/{path}"
-                            };
-                            foreach (var downloadUrl in urls)
-                            {
-                                try
-                                {
-                                    Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-                                    var data = await _http.GetByteArrayAsync(downloadUrl);
-                                    await File.WriteAllBytesAsync(destPath, data);
-                                    break;
-                                }
-                                catch { }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
     public class NeoForgeVersionLoader
@@ -978,7 +438,7 @@ namespace OrangLauncher.Backend
                 }
             }
             catch { }
-            return versions;
+            return versions.OrderByDescending(v => LoaderChoice.IsStable(v.VersionName)).ToList();
         }
     }
     public class NeoForgeVersionInfo
