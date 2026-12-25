@@ -58,7 +58,7 @@ True(VxKex.IsKexSwitch(0x100, "other.dll KexDll.dll"));
 True(!VxKex.IsKexSwitch(0, "kexdll.dll"));
 True(!VxKex.IsKexSwitch(0x100, null));
 True(!VxKex.RunHelper(["pack.mrpack"]));
-// only CurseForge gets the own TLS
+// servers that Windows 7 cannot talk to
 True(WebHandler.NeedsOwnTls(new Uri("https://mediafilez.forgecdn.net/files/1")));
 True(!WebHandler.NeedsOwnTls(new Uri("https://notforgecdn.net/files/1")));
 True(WebHandler.NeedsOwnTls(new Uri("https://cdn.modrinth.com/data")));
