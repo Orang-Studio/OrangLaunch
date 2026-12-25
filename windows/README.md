@@ -8,10 +8,21 @@ Minecraft launcher designed from Mojang old launcher and remade to today's stand
 
 # Installation 
 
-## Windows 10-11 x86-x64; arm32-arm64
-Download installer: [OrangLauncher_Windows_x.x.x.msi](https://github.com/Orang-Studio/OrangLaunch/releases)<br>
-Download zip: [launcher_x86_win_x.x.x.zip](https://github.com/Orang-Studio/OrangLaunch/releases)<br>
-Download zip: [launcher_arms_win_x.x.x.zip](https://github.com/Orang-Studio/OrangLaunch/releases)
+| Windows | Installer | Zip |
+| --- | --- | --- |
+| 10 and 11 (x86, x64) | OrangLauncher-Windows-x.x.x.msi | launcher_x86_win_x.x.x.zip |
+| 10 and 11 (arm64) | | launcher_arm64_win_x.x.x.zip |
+| 7 SP1, 8 and 8.1 (x86, x64) | OrangLauncher-Windows7-x.x.x.msi | launcher_x86_win7_x.x.x.zip |
+
+All files are on the [releases page](https://github.com/Orang-Studio/OrangLaunch/releases).
+
+## Windows 7, 8 and 8.1
+This build is new and was not tested on a real Windows 7 PC yet.
+- It needs [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48)
+- Minecraft versions that need Java 8, 17 or 21 have a Java build that lists Windows 7
+- Minecraft 26.x needs 64-bit Windows, and Mojang does not support it on Windows 7
+- CurseForge files must be downloaded in a browser, Windows 7 cannot connect to their server
+- Horizon (Minecraft Rust) needs Windows 10 or newer
 
 
 # About This Minecraft Launcher

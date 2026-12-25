@@ -75,4 +75,5 @@ We added support for Minecraft Rust (Made by horizon devs, really thanks! https:
 
 # Info
 - Platforms: Linux/GNU; FreeBSD; Winslop; MacOS
+- Windows builds: [10 and 11, and a separate one for 7 SP1 to 8.1](windows/README.md)
 - Made by human with 🧡, fixed by AI ✨

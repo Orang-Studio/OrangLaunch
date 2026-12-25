@@ -22,6 +22,7 @@ The Operating systems support, also we do not support python version of windows 
 | Fedora DNF          | :white_check_mark:  |
 | Arch Linux Aur      | :white_check_mark:  |
 | Windows 10/11 WPF   | :white_check_mark:  |
+| Windows 7 SP1 to 8.1 | New, not tested on a real PC yet |
 
 ## Reporting a Vulnerability
 
