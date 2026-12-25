@@ -160,6 +160,7 @@ try
     listener.Stop();
 
     // servers that stop answering in the middle
+    var served = 0;
     async Task<(string Url, System.Net.Sockets.TcpListener Listener)> Serve(byte[] answer, bool hang)
     {
         await Task.Yield();
@@ -172,6 +173,7 @@ try
                 var client = await host.AcceptTcpClientAsync();
                 var stream = client.GetStream();
                 await stream.ReadAsync(new byte[4096], 0, 4096);
+                served++;
                 await stream.WriteAsync(answer, 0, answer.Length);
                 if (!hang) client.Dispose();
             }
@@ -201,6 +203,13 @@ try
     True(!await UpdateManager.DownloadAndInstallUpdateAsync(update));
     True(updateSteps.Last().StartsWith("Download failed: Damaged download"));
     True(!File.Exists(Path.Combine(Path.GetTempPath(), update.AssetName)));
+
+    // the same library listed twice
+    served = 0;
+    var twice = Path.Combine(home, "libraries", "twice.jar");
+    await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => Downloader.IfMissingAsync(twice, $"http://{site}/twice.jar", hash))));
+    Same(File.ReadAllText(twice), "hello");
+    Same(served, 1);
     siteHost.Stop();
 
     // server answers that are too big, too short or fine
