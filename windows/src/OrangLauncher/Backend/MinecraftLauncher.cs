@@ -37,10 +37,10 @@ namespace OrangLauncher.Backend
         private async Task<VersionMeta> MergeAsync(VersionMeta meta)
         {
             meta = await MergeInheritanceAsync(meta);
-            if (meta.Libraries == null || meta.Libraries.Any(LwjglVersions.IsLwjgl2)) return meta;
+            if (meta.Libraries == null) return meta;
             if (Directory.Exists(LwjglFolder))
-                meta.Libraries = meta.Libraries.Where(lib => !LwjglVersions.IsLwjgl(lib)).ToList();
-            else if (LwjglVersion.Length > 0)
+                meta.Libraries = meta.Libraries.Where(lib => !LwjglVersions.IsLwjgl(lib) && !LwjglVersions.IsLwjgl2(lib)).ToList();
+            else if (LwjglVersion.Length > 0 && !meta.Libraries.Any(LwjglVersions.IsLwjgl2))
                 meta.Libraries = [.. meta.Libraries.Where(lib => !LwjglVersions.IsLwjgl(lib)), .. await LwjglVersions.LibrariesAsync(LwjglVersion, _path.Libraries)];
             return meta;
         }
