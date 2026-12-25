@@ -361,8 +361,7 @@ namespace OrangLauncher
         public static string? PickFolder(string title)
         {
 #if NETFRAMEWORK
-            using var dlg = new System.Windows.Forms.FolderBrowserDialog { Description = title };
-            return dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK ? dlg.SelectedPath : null;
+            return FolderPicker.Show(title, Owner);
 #else
             var dlg = new Microsoft.Win32.OpenFolderDialog { Title = title };
             return dlg.ShowDialog(Owner) == true ? dlg.FolderName : null;
