@@ -31,16 +31,23 @@ namespace OrangLauncher.Managers
         {
             if (string.IsNullOrWhiteSpace(redirectUrlOrCode)) return null;
             var text = redirectUrlOrCode.Trim();
-            var idx = text.IndexOf("code=", StringComparison.OrdinalIgnoreCase);
-            if (idx >= 0)
-            {
-                var code = text[(idx + 5)..];
-                var amp = code.IndexOf('&');
-                if (amp >= 0) code = code[..amp];
-                return Uri.UnescapeDataString(code);
-            }
+            if (QueryValue(text, "code") is { Length: > 0 } code) return code;
             return text.Contains("://") || text.Contains(' ') ? null : text;
         }
+        public static string? QueryValue(string url, string name)
+        {
+            var start = url.IndexOf('?');
+            if (start < 0) return null;
+            foreach (var pair in url[(start + 1)..].Split('#')[0].Split('&'))
+            {
+                var parts = pair.Split('=', 2);
+                if (parts.Length == 2 && parts[0] == name) return Uri.UnescapeDataString(parts[1].Replace('+', ' '));
+            }
+            return null;
+        }
+        public static bool IsPageAfterLogin(string url)
+            => Uri.TryCreate(url, UriKind.Absolute, out var uri)
+               && uri.Host.ToLowerInvariant() is "account.microsoft.com" or "www.microsoft.com" or "www.xbox.com" or "www.minecraft.net";
         public async Task<AuthResult> AuthenticateWithCodeAsync(string authCode)
         {
             var tokenResponse = await PostTokenAsync(new Dictionary<string, string>
@@ -141,7 +148,7 @@ namespace OrangLauncher.Managers
             var token = profile.MinecraftToken ?? profile.AccessToken;
             if (!string.IsNullOrEmpty(token) && await auth.ValidateMinecraftToken(token)) return profile;
             if (string.IsNullOrEmpty(profile.RefreshToken))
-                throw new Exception(LocalizationManager.GetString("QT_MS_RELOGIN", "This Microsoft account has to sign in again (Settings > Accounts)."));
+                throw new SignInNeededException();
             var result = await auth.RefreshTokenAsync(profile.RefreshToken, profile.MsClientId);
             Apply(profile, result);
             ProfileManager.Instance.AddOrUpdateProfile(profile);
@@ -170,6 +177,7 @@ namespace OrangLauncher.Managers
             using var formContent = new FormUrlEncodedContent(form);
             var response = await _httpClient.PostAsync("https://login.live.com/oauth20_token.srf", formContent);
             var json = await response.Content.ReadAsStringAsync();
+            if (json.Contains("\"invalid_grant\"") && form["grant_type"] == "refresh_token") throw new SignInNeededException();
             if (!response.IsSuccessStatusCode)
                 throw new Exception("Failed to get Microsoft token: " + json);
             var tokenResponse = JsonSerializer.Deserialize<TokenResponse>(json);
@@ -288,4 +296,5 @@ namespace OrangLauncher.Managers
             public string? RefreshToken => refresh_token;
         }
     }
+    public class SignInNeededException() : Exception(LocalizationManager.GetString("QT_MS_RELOGIN", "This Microsoft account has to sign in again (Settings > Accounts)."));
 }

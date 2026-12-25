@@ -17,6 +17,7 @@ namespace OrangLauncher
         private readonly Grid _host = new();
         private WebView2? _web;
         private bool _processing;
+        private int _reopened;
         private int _pollToken;
         private MicrosoftAuthManager.DeviceCodeInfo? _device;
         private DateTime _deviceStarted;
@@ -77,15 +78,27 @@ namespace OrangLauncher
         private static void Log(string m) => System.Diagnostics.Debug.WriteLine("[Accounts] " + m);
         private async void OnNavigation(object? sender, CoreWebView2NavigationStartingEventArgs e)
         {
-            if (_processing || !e.Uri.StartsWith(_auth.GetRedirectUri(), StringComparison.OrdinalIgnoreCase)) return;
-            _processing = true;
-            e.Cancel = true;
+            if (_processing) return;
+            if (MicrosoftAuthManager.IsPageAfterLogin(e.Uri) && _reopened < 3)
+            {
+                _reopened++;
+                e.Cancel = true;
+                await Dispatcher.InvokeAsync(() => _web?.CoreWebView2?.Navigate(_auth.GetLoginUrl()));
+                return;
+            }
+            if (!e.Uri.StartsWith(_auth.GetRedirectUri(), StringComparison.OrdinalIgnoreCase)) return;
             var code = MicrosoftAuthManager.TryExtractCodeFromRedirect(e.Uri);
             if (string.IsNullOrEmpty(code))
             {
-                _processing = false;
+                if (MicrosoftAuthManager.QueryValue(e.Uri, "error") is not { } error) return;
+                e.Cancel = true;
+                // closing by hand is not a failure
+                if (error != "access_denied") Error = MicrosoftAuthManager.QueryValue(e.Uri, "error_description") ?? error;
+                await Dispatcher.InvokeAsync(() => DialogResult = false);
                 return;
             }
+            _processing = true;
+            e.Cancel = true;
             _host.Children.Clear();
             DropWeb();
             _host.Children.Add(Center(T("QT_MS_SIGNING_IN", "Signing in with Microsoft...")));

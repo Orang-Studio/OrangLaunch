@@ -26,8 +26,12 @@ namespace OrangLauncher.Managers
                     var data = JsonSerializer.Deserialize<ProfilesData>(json);
                     if (data != null)
                     {
-                        _profiles = data.Profiles ?? new List<UserProfile>();
+                        var stored = data.Profiles ?? new List<UserProfile>();
+                        _profiles = stored.Select(p => p.WithTokens(TokenVault.Unprotect)).ToList();
                         _selectedUuid = data.SelectedUuid;
+                        // older versions kept the tokens as plain text
+                        if (stored.Any(p => !TokenVault.IsProtected(p.AccessToken) || !TokenVault.IsProtected(p.RefreshToken) || !TokenVault.IsProtected(p.MinecraftToken)))
+                            SaveProfiles();
                     }
                 }
             }
@@ -39,7 +43,7 @@ namespace OrangLauncher.Managers
             {
                 try
                 {
-                    var data = new ProfilesData { Profiles = _profiles, SelectedUuid = _selectedUuid };
+                    var data = new ProfilesData { Profiles = _profiles.Select(p => p.WithTokens(TokenVault.Protect)).ToList(), SelectedUuid = _selectedUuid };
                     var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
                     var tmp = _profilesPath + ".tmp";
                     File.WriteAllText(tmp, json);
@@ -82,7 +86,8 @@ namespace OrangLauncher.Managers
         }
         public static string OfflineUuid(string username)
         {
-            var hash = System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes("OfflinePlayer:" + username));
+            using var md5 = System.Security.Cryptography.MD5.Create();
+            var hash = md5.ComputeHash(System.Text.Encoding.UTF8.GetBytes("OfflinePlayer:" + username));
             hash[6] = (byte)((hash[6] & 0x0f) | 0x30);
             hash[8] = (byte)((hash[8] & 0x3f) | 0x80);
             var hex = Convert.ToHexString(hash).ToLowerInvariant();

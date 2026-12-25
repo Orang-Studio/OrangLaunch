@@ -11,6 +11,14 @@
         public string? MsClientId { get; set;}
         public DateTime LastUsed { get; set;} = DateTime.Now;
         public bool IsMicrosoft => string.Equals(Type, "Microsoft", StringComparison.OrdinalIgnoreCase);
+        public UserProfile WithTokens(Func<string?, string?> change)
+        {
+            var copy = (UserProfile)MemberwiseClone();
+            copy.AccessToken = change(AccessToken);
+            copy.RefreshToken = change(RefreshToken);
+            copy.MinecraftToken = change(MinecraftToken);
+            return copy;
+        }
         public string GetDisplayName()
         {
             return $"{Username} ({Type})";
