@@ -127,11 +127,15 @@ namespace OrangLauncher.Backend
             }
             return null;
         }
+        // some builds before 1.11 repeat the game version at the end
+        public static string FullForgeVersion(List<string> all, string version)
+            => all.Contains(version) ? version : all.FirstOrDefault(v => v.StartsWith(version + "-", StringComparison.Ordinal)) ?? version;
         public async Task<string> Install(string mcVersion, string? forgeVersion = null)
         {
             if (string.IsNullOrEmpty(forgeVersion))
                 forgeVersion = await GetRecommendedVersionAsync(mcVersion)
                     ?? throw new Exception($"No Forge versions found for MC {mcVersion}");
+            forgeVersion = FullForgeVersion(await Managers.LoaderVersionService.FetchAsync("forge", mcVersion), forgeVersion!);
             var fullVersion = $"{mcVersion}-{forgeVersion}";
             var path = new MinecraftPath(Managers.PlatformPaths.GetMinecraftDir());
             path.CreateDirectories();
