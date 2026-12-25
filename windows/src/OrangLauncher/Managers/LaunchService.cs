@@ -45,28 +45,6 @@ namespace OrangLauncher.Managers
             { if (_process is { HasExited: false }) _process.Kill(true);}
             catch { }
         }
-        public static List<string> SplitArgs(string? text)
-        {
-            var result = new List<string>();
-            if (string.IsNullOrWhiteSpace(text)) return result;
-            var sb = new StringBuilder();
-            char quote = '\0';
-            bool any = false;
-            foreach (var c in text)
-            {
-                if (quote != '\0')
-                { if (c == quote) quote = '\0'; else sb.Append(c); }
-                else if (c == '"' || c == '\'')
-                { quote = c; any = true; }
-                else if (char.IsWhiteSpace(c))
-                {
-                    if (sb.Length > 0 || any) result.Add(sb.ToString()); sb.Clear(); any = false;
-                }
-                else sb.Append(c);
-            }
-            if (sb.Length > 0 || any) result.Add(sb.ToString());
-            return result;
-        }
         public static void ApplyVideoOptions(MinecraftInstance instance)
         {
             var options = FileLinks.Resolve(Path.Combine(instance.MinecraftDir, "options.txt"));
@@ -175,7 +153,7 @@ namespace OrangLauncher.Managers
             if (instance.IsHorizon)
                 return await RunHorizonAsync(request, ct);
             var mcPath = new MinecraftPath(PlatformPaths.GetMinecraftDir());
-            var launcher = new MinecraftLauncher(mcPath);
+            var launcher = new MinecraftLauncher(mcPath) { LwjglVersion = instance.Options.LwjglVersion, LwjglFolder = instance.Options.LwjglFolder };
             Directory.CreateDirectory(instance.MinecraftDir);
             L($"[Launcher] Launching Minecraft {instance.Version} ({instance.LoaderKey}) as {request.Account.Username}...");
             var session = await ResolveSessionAsync(request.Account);
@@ -186,12 +164,16 @@ namespace OrangLauncher.Managers
             var baseMeta = await launcher.GetVersionMetaAsync(instance.Version)
                 ?? throw new Exception(LocalizationManager.T("QT_VERSION_NOT_FOUND_MSG", "Minecraft version '{version}' does not exist.", ("version", instance.Version)));
             var requiredJava = baseMeta.JavaVersion?.MajorVersion ?? JavaResolver.RequiredJavaFor(instance.Version);
+            if (JavaResolver.WhyUnsupported(instance.Version, requiredJava) is { } reason)
+                throw new NotSupportedException(reason);
+            if (WindowsInfo.IsBefore10 && requiredJava > 21)
+                L($"[Launcher] {LocalizationManager.T("GAME_OLD_WINDOWS_WARNING", "Mojang does not support Minecraft {version} on this Windows, it may not start.", ("version", instance.Version))}");
             string javaPath;
             if (!string.IsNullOrWhiteSpace(instance.JavaPath) && File.Exists(instance.JavaPath))
                 javaPath = instance.JavaPath!;
             else
             {
-                P(4, LocalizationManager.T("QT_JAVA_DOWNLOADING_FROM", "Downloading Java {major} from Adoptium...", ("major", requiredJava)));
+                P(4, LocalizationManager.T("QT_JAVA_DOWNLOADING_FROM", "Preparing Java {major}...", ("major", requiredJava)));
                 javaPath = await JavaResolver.EnsureAsync(requiredJava, L);
             }
             L($"[Java] Using: {javaPath}");
@@ -243,12 +225,14 @@ namespace OrangLauncher.Managers
             catch (Exception ex) { L($"[Launcher] options.txt update skipped: {ex.Message}"); }
             var jvm = new List<string>();
             if (instance.Options.PermGenMb > 0) jvm.Add($"-XX:MetaspaceSize={instance.Options.PermGenMb}M");
-            jvm.AddRange(SplitArgs(instance.Options.JvmArgs).Where(a => !a.StartsWith("-Xmx") && !a.StartsWith("-Xms")));
+            jvm.AddRange(GameArguments.SplitArgs(instance.Options.JvmArgs).Where(a => !a.StartsWith("-Xmx") && !a.StartsWith("-Xms")));
             if (!string.Equals(instance.JavaArgs?.Trim(), instance.Options.JvmArgs?.Trim(), StringComparison.Ordinal))
-                jvm.AddRange(SplitArgs(instance.JavaArgs).Where(a => !a.StartsWith("-Xmx") && !a.StartsWith("-Xms") && !jvm.Contains(a)));
+                jvm.AddRange(GameArguments.SplitArgs(instance.JavaArgs).Where(a => !a.StartsWith("-Xmx") && !a.StartsWith("-Xms") && !jvm.Contains(a)));
             if (!jvm.Any(a => a.StartsWith("-XX:+Use") && a.EndsWith("GC")) && !string.IsNullOrWhiteSpace(instance.PerformanceTier))
                 jvm.AddRange(SystemPerformanceHelper.GetPerformanceArgumentStrings(instance.PerformanceTier, instance.RamMb).Where(a => !jvm.Contains(a)));
             jvm.AddRange(LegacyJvmArgs(instance));
+            jvm.AddRange(GameArguments.LwjglArgs(instance.Options));
+            jvm.AddRange(JavaReleases.MitigationArgs(javaPath, L));
             if (LegacySkinProxy.IsNeeded(instance.Version) && !jvm.Any(a => a.StartsWith("-Dhttp.proxyHost")))
             {
                 LegacySkinProxy.Log = L;
@@ -302,7 +286,7 @@ namespace OrangLauncher.Managers
                     return new LaunchResult { ExitCode = rc, Started = false };
                 }
             }
-            var wrapper = SplitArgs(instance.Options.WrapperCmd);
+            var wrapper = GameArguments.SplitArgs(instance.Options.WrapperCmd);
             if (wrapper.Count > 0)
             {
                 var original = new List<string> { psi.FileName };
@@ -406,6 +390,8 @@ namespace OrangLauncher.Managers
         private async Task<LaunchResult> RunHorizonAsync(LaunchRequest request, CancellationToken ct)
         {
             var instance = request.Instance;
+            if (WindowsInfo.IsBefore10)
+                throw new NotSupportedException(LocalizationManager.GetString("HORIZON_NEEDS_WINDOWS_10", "Horizon needs Windows 10 or newer."));
             if (string.IsNullOrWhiteSpace(instance.Version))
                 instance.Version = HorizonClient.DefaultGameVersion;
             Directory.CreateDirectory(instance.MinecraftDir);
@@ -418,23 +404,25 @@ namespace OrangLauncher.Managers
             P(2, "Resolving Horizon build...");
             var tag = await HorizonClient.ResolveTagAsync(instance.LoaderVersion, ct);
             await HorizonClient.EnsureInstalledAsync(tag, (pct, msg) => P((int)Math.Round(pct), msg), L, ct);
-            await HorizonClient.PrepareAsync(tag, instance.MinecraftDir, (pct, msg) => P((int)Math.Round(pct), msg), L, ct);
+            await HorizonClient.PrepareAsync(tag, instance.MinecraftDir, (pct, msg) => P((int)Math.Round(pct), msg), L, ct, instance.Options.HorizonPreparePath);
             await HorizonClient.TurnOffRevokedAsync(instance.MinecraftDir, L, ct);
             ct.ThrowIfCancellationRequested();
-            var clientExe = HorizonClient.GetClientExePath(tag);
+            var clientExe = File.Exists(instance.Options.HorizonClientPath) ? instance.Options.HorizonClientPath : HorizonClient.GetClientExePath(tag);
             if (!File.Exists(clientExe))
                 throw new FileNotFoundException($"Horizon client executable not found at {clientExe}");
             var resourcesDir = HorizonClient.GetResourcesDir(tag);
             var supportedFlags = await HorizonClient.GetSupportedClientFlagsAsync(clientExe, ct);
-            string? sessionFile = null;
+            string? sessionFile = null, sessionJson = null;
             if (request.Account.IsMicrosoft)
             {
-                sessionFile = HorizonClient.WriteSessionFile(
-                    instance.MinecraftDir,
+                sessionJson = HorizonClient.SessionJson(
                     session.Username ?? request.Account.Username,
                     session.Uuid ?? request.Account.Uuid,
                     session.AccessToken ?? "0",
                     true);
+                // stdin keeps the token off the disk
+                if (!supportedFlags.Contains("--session-stdin"))
+                    sessionFile = HorizonClient.WriteSessionFile(instance.MinecraftDir, sessionJson);
             }
             else
             {
@@ -445,10 +433,7 @@ namespace OrangLauncher.Managers
                 }
                 catch { }
             }
-            if (instance.Options.Fullscreen)
-            {
-                try { ApplyVideoOptions(instance); } catch { }
-            }
+            try { ApplyVideoOptions(instance); } catch { }
             SetGpuPreference(clientExe, instance.Options.DiscreteGpu || request.GlobalDiscreteGpu);
             var hookEnv = new Dictionary<string, string>
             {
@@ -496,11 +481,18 @@ namespace OrangLauncher.Managers
                 psi.ArgumentList.Add("--home");
                 psi.ArgumentList.Add(instance.MinecraftDir);
             }
-            if (sessionFile != null)
+            if (sessionJson != null && sessionFile == null)
+            {
+                psi.ArgumentList.Add("--session-stdin");
+                psi.RedirectStandardInput = true;
+            }
+            else if (sessionFile != null)
             {
                 psi.ArgumentList.Add("--session-file");
                 psi.ArgumentList.Add(sessionFile);
             }
+            else if (instance.Options.HorizonDevSp && supportedFlags.Contains("--developer-single-player"))
+                psi.ArgumentList.Add("--developer-single-player");
             else if (!string.IsNullOrWhiteSpace(request.Account.Username))
             {
                 psi.ArgumentList.Add("--name");
@@ -520,13 +512,31 @@ namespace OrangLauncher.Managers
                 psi.ArgumentList.Add("--quickPlayMultiplayer");
                 psi.ArgumentList.Add(request.QuickPlayServer.Trim());
             }
+            else if (!string.IsNullOrWhiteSpace(instance.Options.HorizonQuickWorld) && supportedFlags.Contains("--quickPlaySingleplayer"))
+            {
+                psi.ArgumentList.Add("--quickPlaySingleplayer");
+                psi.ArgumentList.Add(instance.Options.HorizonQuickWorld);
+            }
+            foreach (var (flags, value) in new[]
+            {
+                (new[] { "--version-type", "--versionType" }, "OrangLauncher"),
+                (new[] { "--launcher-name", "--launcherName" }, "OrangLauncher"),
+                (new[] { "--launcher-version", "--launcherVersion" }, UpdateManager.GetCurrentVersionString().TrimStart('v'))
+            })
+                if (flags.FirstOrDefault(supportedFlags.Contains) is { } flag)
+                {
+                    psi.ArgumentList.Add(flag);
+                    psi.ArgumentList.Add(value);
+                }
             var extraArgsText = !string.IsNullOrWhiteSpace(instance.Options.JvmArgs) ? instance.Options.JvmArgs : instance.JavaArgs;
-            foreach (var extraArg in SplitArgs(extraArgsText))
+            foreach (var extraArg in GameArguments.SplitArgs(extraArgsText))
             {
                 if (extraArg.StartsWith("-X", StringComparison.Ordinal) || extraArg.StartsWith("-D", StringComparison.Ordinal))
                     continue;
                 psi.ArgumentList.Add(extraArg);
             }
+            psi.Environment["HORIZON_LAUNCHER_NAME"] = psi.Environment["HORIZON_VERSION_TYPE"] = "OrangLauncher";
+            psi.Environment["HORIZON_LAUNCHER_VERSION"] = UpdateManager.GetCurrentVersionString().TrimStart('v');
             foreach (var (k, v) in hookEnv)
                 psi.Environment[k] = v;
             if (!string.IsNullOrWhiteSpace(request.Account.Username))
@@ -536,7 +546,7 @@ namespace OrangLauncher.Managers
                 psi.Environment["HORIZON_BYPASS_SERVER_BLOCKLIST"] = "1";
                 psi.Environment["HORIZON_DISABLE_SERVER_BLACKLIST"] = "1";
             }
-            var wrapper = SplitArgs(instance.Options.WrapperCmd);
+            var wrapper = GameArguments.SplitArgs(instance.Options.WrapperCmd);
             if (wrapper.Count > 0)
             {
                 var original = new List<string> { psi.FileName };
@@ -584,6 +594,11 @@ namespace OrangLauncher.Managers
             process.ErrorDataReceived += (_, e) => OnLine(e.Data);
             var started = DateTime.Now;
             process.Start();
+            if (psi.RedirectStandardInput)
+            {
+                await process.StandardInput.WriteAsync(sessionJson);
+                process.StandardInput.Close();
+            }
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             WindowStyleManager.WatchAndApplyProcessWindow(process, ct);

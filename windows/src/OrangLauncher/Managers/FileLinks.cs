@@ -1,4 +1,9 @@
 using System.Diagnostics;
+#if NETFRAMEWORK
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+#endif
 namespace OrangLauncher.Managers
 {
     public static class FileLinks
@@ -7,8 +12,8 @@ namespace OrangLauncher.Managers
         {
             try
             {
-                if (Directory.Exists(path)) return new DirectoryInfo(path).LinkTarget != null || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
-                if (File.Exists(path)) return new FileInfo(path).LinkTarget != null;
+                if (Directory.Exists(path)) return TargetOf(path, true) != null || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+                if (File.Exists(path)) return TargetOf(path, false) != null;
             }
             catch { }
             return false;
@@ -17,12 +22,40 @@ namespace OrangLauncher.Managers
         {
             try
             {
-                if (Directory.Exists(path)) return new DirectoryInfo(path).LinkTarget;
-                if (File.Exists(path)) return new FileInfo(path).LinkTarget;
+                if (Directory.Exists(path)) return TargetOf(path, true);
+                if (File.Exists(path)) return TargetOf(path, false);
             }
             catch { }
             return null;
         }
+#if NETFRAMEWORK
+        private const int GetReparsePoint = 0x000900A8, MaxReparseSize = 16384;
+        private const uint MountPoint = 0xA0000003, SymbolicLink = 0xA000000C;
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeFileHandle CreateFile(string name, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool DeviceIoControl(SafeFileHandle handle, int code, IntPtr input, int inputSize, byte[] output, int outputSize, out int written, IntPtr overlapped);
+        private static string? TargetOf(string path, bool directory)
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0) return null;
+            // open the link and not what it points to
+            using var handle = CreateFile(path, 0, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0x02200000, IntPtr.Zero);
+            var data = new byte[MaxReparseSize];
+            if (handle.IsInvalid || !DeviceIoControl(handle, GetReparsePoint, IntPtr.Zero, 0, data, data.Length, out _, IntPtr.Zero)) return null;
+            return ParseReparsePoint(data);
+        }
+        public static string? ParseReparsePoint(byte[] data)
+        {
+            var tag = BitConverter.ToUInt32(data, 0);
+            if (tag is not (MountPoint or SymbolicLink)) return null;
+            int names = tag == SymbolicLink ? 20 : 16;
+            var target = Encoding.Unicode.GetString(data, names + BitConverter.ToUInt16(data, 8), BitConverter.ToUInt16(data, 10));
+            return target.StartsWith(@"\??\") ? target[4..] : target;
+        }
+#else
+        private static string? TargetOf(string path, bool directory)
+            => directory ? new DirectoryInfo(path).LinkTarget : new FileInfo(path).LinkTarget;
+#endif
         public static string Resolve(string path)
         {
             var target = LinkTarget(path);
@@ -56,12 +89,14 @@ namespace OrangLauncher.Managers
         public static void CreateDirectoryJunction(string link, string target)
         {
             Directory.CreateDirectory(target);
+#if !NETFRAMEWORK
             try
             {
                 Directory.CreateSymbolicLink(link, target);
                 return;
             }
             catch { }
+#endif
             var psi = new ProcessStartInfo("cmd.exe")
             {
                 UseShellExecute = false,

@@ -333,7 +333,7 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Width="280" Height="90" Margin="0,0,15,15" Background="{DynamicResource BgSecondaryBrush}" 
+                                        <Border Width="280" Height="102" Margin="0,0,15,15" Background="{DynamicResource BgSecondaryBrush}" 
                                                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="0" Padding="10">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
@@ -349,7 +349,8 @@
                                                              Foreground="{DynamicResource FgPrimaryBrush}" TextTrimming="CharacterEllipsis"
                                                              Margin="0,0,0,4"/>
                                                     <TextBlock Text="{Binding Version}" FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}" Margin="0,0,0,2"/>
-                                                    <TextBlock Text="{Binding ModLoader}" FontSize="11" Foreground="{DynamicResource FgTertiaryBrush}"/>
+                                                    <TextBlock Text="{Binding ModLoader}" FontSize="11" Foreground="{DynamicResource FgTertiaryBrush}" Margin="0,0,0,2"/>
+                                                    <TextBlock Text="{Binding Summary, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource FgTertiaryBrush}" TextTrimming="CharacterEllipsis"/>
                                                 </StackPanel>
                                                 <Button Grid.Column="2" Padding="6" Width="28" Height="28" MinWidth="0" VerticalAlignment="Center"
                                                         Style="{DynamicResource DefaultButtonStyle}" Background="Transparent" BorderThickness="0"
@@ -873,6 +874,7 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
@@ -882,6 +884,7 @@
                             <ComboBox x:Name="ContentSourceComboBox" Style="{DynamicResource DefaultComboBoxStyle}" MinWidth="170" SelectedIndex="0" SelectionChanged="ContentSource_Changed">
                                 <ComboBoxItem Content="Modrinth" Tag="modrinth"/>
                                 <ComboBoxItem Content="Horizon Marketplace" Tag="horizon"/>
+                                <ComboBoxItem Content="CurseForge" Tag="curseforge"/>
                             </ComboBox>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal">
@@ -906,11 +909,30 @@
                             <ComboBoxItem Content="Downloads" Tag="downloads"/>
                             <ComboBoxItem Content="Newest" Tag="newest"/>
                             <ComboBoxItem Content="Recently Updated" Tag="updated"/>
+                            <ComboBoxItem Content="Follows" Tag="follows"/>
                         </ComboBox>
                         <ComboBox x:Name="ContentInstanceComboBox" Grid.Column="3" Style="{DynamicResource DefaultComboBoxStyle}" MinWidth="180" Margin="8,0,0,0" SelectionChanged="ContentFilter_Changed"/>
                     </Grid>
-                    <TextBlock x:Name="ContentInfoText" Grid.Row="2" Margin="0,8,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource FgSecondaryBrush}"/>
-                    <ListBox x:Name="ContentResultsList" Grid.Row="3" Margin="0,8,0,0" Background="Transparent" BorderThickness="0"
+                    <WrapPanel Grid.Row="2">
+                        <StackPanel x:Name="ContentVersionPanel" Orientation="Horizontal" Margin="0,8,16,0">
+                            <TextBlock x:Name="ContentVersionLabel" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                            <ComboBox x:Name="ContentVersionComboBox" Style="{DynamicResource DefaultComboBoxStyle}" MinWidth="150" MaxDropDownHeight="420" SelectionChanged="ContentFilter_Changed"/>
+                        </StackPanel>
+                        <StackPanel x:Name="ContentLoaderPanel" Orientation="Horizontal" Margin="0,8,16,0">
+                            <TextBlock x:Name="ContentLoaderLabel" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                            <ComboBox x:Name="ContentLoaderComboBox" Style="{DynamicResource DefaultComboBoxStyle}" MinWidth="130" MaxDropDownHeight="420" SelectionChanged="ContentFilter_Changed"/>
+                        </StackPanel>
+                        <StackPanel x:Name="ContentKindPanel" Orientation="Horizontal" Margin="0,8,16,0">
+                            <TextBlock x:Name="ContentKindLabel" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                            <ComboBox x:Name="ContentKindComboBox" Style="{DynamicResource DefaultComboBoxStyle}" MinWidth="140" MaxDropDownHeight="420" SelectionChanged="ContentFilter_Changed"/>
+                        </StackPanel>
+                        <StackPanel x:Name="ContentCategoryPanel" Orientation="Horizontal" Margin="0,8,16,0">
+                            <TextBlock x:Name="ContentCategoryLabel" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                            <ComboBox x:Name="ContentCategoryComboBox" Style="{DynamicResource DefaultComboBoxStyle}" MinWidth="150" MaxDropDownHeight="420" SelectionChanged="ContentFilter_Changed"/>
+                        </StackPanel>
+                    </WrapPanel>
+                    <TextBlock x:Name="ContentInfoText" Grid.Row="3" Margin="0,8,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource FgSecondaryBrush}"/>
+                    <ListBox x:Name="ContentResultsList" Grid.Row="4" Margin="0,8,0,0" Background="Transparent" BorderThickness="0"
                              HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                              VirtualizingPanel.ScrollUnit="Pixel">
                         <ListBox.ItemTemplate>
@@ -943,7 +965,7 @@
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
-                    <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                    <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
                         <Button x:Name="ContentPrevButton" Content="Previous" Style="{DynamicResource DefaultButtonStyle}" Padding="12,4" Click="ContentPrevButton_Click" IsEnabled="False"/>
                         <TextBlock x:Name="ContentPageText" Text="Page 1" VerticalAlignment="Center" Margin="10,0" Foreground="{DynamicResource FgSecondaryBrush}"/>
                         <Button x:Name="ContentNextButton" Content="Next" Style="{DynamicResource DefaultButtonStyle}" Padding="12,4" Click="ContentNextButton_Click" IsEnabled="False"/>
@@ -1550,7 +1572,7 @@
                                 <StackPanel x:Name="AboutSettingsPanel" Visibility="Collapsed">
                                     <Border Background="Transparent" CornerRadius="0" Padding="15">
                                         <StackPanel>
-                                            <Image Source="pack://siteoforigin:,,,/Other/images/orange.png" Width="64" Height="64" HorizontalAlignment="Center" Margin="0,0,0,15"/>
+                                            <Image Source="pack://siteoforigin:,,,/Other/images/orange.png" Width="64" Height="64" HorizontalAlignment="Center" Margin="0,0,0,15" MouseLeftButtonUp="Logo_Click"/>
                                             <TextBlock Text="OrangLauncher" FontSize="18" FontWeight="Bold" Margin="0,0,0,10" Foreground="{DynamicResource FgPrimaryBrush}" HorizontalAlignment="Center"/>
                                             <TextBlock Text="{Binding LocalizedAboutVersion}" FontSize="12" Margin="0,0,0,5" Foreground="{DynamicResource FgPrimaryBrush}" HorizontalAlignment="Center"/>
                                             <TextBlock Text="{Binding LocalizedAboutDesc}" 

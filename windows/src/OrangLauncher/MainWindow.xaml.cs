@@ -16,7 +16,6 @@ using System.Diagnostics;
 using OrangLauncher.Managers;
 using OrangLauncher.Models;
 using OrangLauncher.Pages;
-using OrangLauncher.ViewModels;
 using System.Globalization;
 namespace OrangLauncher
 {
@@ -150,7 +149,7 @@ namespace OrangLauncher
         public string LocalizedTelemetryDesc => L("SETTINGS_TELEMETRY_DESC", "Automatically clean up Minecraft telemetry data on launcher startup.");
         public string LocalizedTitleBar => L("SETTINGS_TITLEBAR_TITLE", "Title bar");
         public string LocalizedModernTitleBar => L("SETTINGS_TITLEBAR_MODERN", "Use the modern Windows 11 title bar");
-        public string LocalizedModernTitleBarDesc => L("SETTINGS_TITLEBAR_DESC", "Native rounded title bar that follows the launcher theme, with the help (?) button next to the window buttons. Applies after a restart.");
+        public string LocalizedModernTitleBarDesc => L("SETTINGS_TITLEBAR_DESC", "The title bar follows the launcher theme and shows the help button next to the window buttons. Applies after a restart.");
         public string LocalizedPlugins => L("SETTINGS_PLUGINS_TITLE", "Plugins");
         public string LocalizedPluginsDesc => L("SETTINGS_PLUGINS_DESC", "Manage launcher plugins and extensions.");
         public string LocalizedAddPlugin => L("SETTINGS_ADD_PLUGIN", "Add Plugin");
@@ -167,7 +166,7 @@ namespace OrangLauncher
         public string LocalizedJavaInstallation => L("SETTINGS_JAVA_TITLE", "Java Installation");
         public string LocalizedJavaInstallationDesc => L("SETTINGS_JAVA_DESC", "Install and manage Java versions for Minecraft. Different versions require different Java runtimes.");
         public string LocalizedJava32Bit => L("SETTINGS_JAVA_X86", "Use 32-bit (x86) Java instead of 64-bit");
-        public string LocalizedJava32BitDesc => L("SETTINGS_JAVA_X86_DESC", "For compatibility with older systems or graphics drivers. 32-bit builds are only available for Java 8 and 17, other versions fall back to 64-bit automatically.");
+        public string LocalizedJava32BitDesc => L("SETTINGS_JAVA_X86_DESC", "For compatibility with older systems or graphics drivers. 32-bit builds are only available for Java 8, 17 and 21, other versions fall back to 64-bit automatically.");
         public string LocalizedJavaVersion => L("GAME_PROFILES_JAVA", "Java Version");
         public string LocalizedProxy => L("QT_PROXY", "Network proxy");
         public string LocalizedProxyDesc => L("QT_PROXY_DESC", "Route launcher downloads through a proxy, for example http://host:port or socks5://host:port. Leave empty for a direct connection.");
@@ -483,11 +482,10 @@ namespace OrangLauncher
                 {
                     foreach (var f in files)
                     {
-                        var dest = System.IO.Path.Combine(dir, System.IO.Path.GetFileName(f));
-                        if (dest.EndsWith(".hmod", StringComparison.OrdinalIgnoreCase))
+                        if (f.EndsWith(".hmod", StringComparison.OrdinalIgnoreCase))
                         {
-                            var hm = HorizonClient.ReadHmodMetadata(dest);
-                            HorizonClient.SetModEnabled(inst.MinecraftDir, hm?.Id ?? System.IO.Path.GetFileNameWithoutExtension(dest), true);
+                            var hm = HorizonClient.ReadHmodMetadata(f);
+                            HorizonClient.SetModEnabled(inst.MinecraftDir, hm?.Id ?? System.IO.Path.GetFileNameWithoutExtension(f), true);
                         }
                     }
                 }
@@ -497,6 +495,28 @@ namespace OrangLauncher
         }
         private void ToggleModButton_Click(object sender, RoutedEventArgs e) => ToggleSelectedModsInTab();
         private void ModsListBox_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e) => ToggleSelectedModsInTab();
+        private MediaPlayer? _music;
+        private void Logo_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (_music != null)
+            {
+                _music.Close();
+                _music = null;
+                return;
+            }
+            var folder = System.IO.Path.Combine(UiKit.AppDir, "Other", "music");
+            var songs = Directory.Exists(folder) ? Directory.GetFiles(folder) : [];
+            if (songs.Length == 0) return;
+            _music = new MediaPlayer();
+            _music.MediaFailed += (_, error) => LogMessage($"[Music] {error.ErrorException.Message}");
+            _music.MediaEnded += (_, _) => PlaySong(songs);
+            PlaySong(songs);
+        }
+        private void PlaySong(string[] songs)
+        {
+            _music?.Open(new Uri(songs[new Random().Next(songs.Length)]));
+            _music?.Play();
+        }
         private void ToggleSelectedModsInTab()
         {
             var selectedMods = ModsListBox.SelectedItems.Cast<ModInfo>().ToList();
@@ -507,7 +527,7 @@ namespace OrangLauncher
                 try
                 {
                     var p = mod.Path;
-                    if (inst is { IsHorizon: true } && p.EndsWith(".hmod", StringComparison.OrdinalIgnoreCase))
+                    if (inst is { IsHorizon: true } && (p.EndsWith(".hmod", StringComparison.OrdinalIgnoreCase) || Directory.Exists(p)))
                     {
                         var hm = HorizonClient.ReadHmodMetadata(p);
                         var modId = hm?.Id ?? System.IO.Path.GetFileNameWithoutExtension(p);
@@ -526,7 +546,8 @@ namespace OrangLauncher
         private void RestoreModBackupsButton_Click(object sender, RoutedEventArgs e)
         {
             var dir = GetCurrentModsPath();
-            var baks = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.jar.bak") : Array.Empty<string>();
+            var folders = SelectedInstance() is { IsHorizon: true } horizon ? new[] { dir, horizon.NativeModsDir } : [dir];
+            var baks = folders.Where(Directory.Exists).SelectMany(d => Directory.GetFiles(d, "*.bak")).Where(b => b.EndsWith(".jar.bak") || b.EndsWith(".hmod.bak")).ToArray();
             if (baks.Length == 0)
             {
                 UiKit.Info(L("MODS_BACKUP_NONE", "No backups"), L("MODS_BACKUP_NONE_MSG", "No .bak backup files found."));
@@ -641,6 +662,7 @@ namespace OrangLauncher
             else if (inst is { IsHorizon: true }) SetContentSource("horizon", false);
             _contentType = type;
             _contentOffset = 0;
+            ResetContentFilters();
             _ = RunContentSearchAsync();
         }
         private void InstanceContextMenu_Click(object sender, RoutedEventArgs e)
@@ -878,6 +900,7 @@ namespace OrangLauncher
             var quickPlay = PendingQuickPlay;
             PendingQuickPlay = null;
             var launch = new LaunchService();
+            bool signInAgain = false;
             _launch = launch;
             launch.Log += AppendLog;
             launch.Progress += (p, t) => SetProgress(p, t);
@@ -905,6 +928,12 @@ namespace OrangLauncher
                 AppendLog("[Launcher] Launch cancelled");
                 StatusText = L("QT_STOPPED", "Stopped");
             }
+            catch (SignInNeededException ex)
+            {
+                AppendLog($"[Accounts] {ex.Message}");
+                StatusText = ex.Message;
+                signInAgain = true;
+            }
             catch (Exception ex)
             {
                 AppendLog($"[ERROR] Launch failed: {ex.Message}");
@@ -926,6 +955,11 @@ namespace OrangLauncher
                 GameProfileComboBox.IsEnabled = true;
                 UpdateDiscordRpc(L("QT_RPC_IDLE", "Idling in Launcher"));
                 LoadGameProfilesList();
+            }
+            if (signInAgain && AddMicrosoftAccount() is { } renewed && renewed.Uuid == account.Uuid)
+            {
+                PendingQuickPlay = quickPlay;
+                LaunchGame();
             }
         }
         private void OnGameStarted()
@@ -1445,10 +1479,13 @@ namespace OrangLauncher
                 ModernTitleBarCheckBox.Unchecked += (s, e) => ModernTitleBarChanged();
                 DebugModeCheckBox.Checked += DebugModeCheckBox_Checked;
                 DebugModeCheckBox.Unchecked += DebugModeCheckBox_Unchecked;
+                if (WindowsInfo.IsBefore10)
+                    foreach (var box in new[] { ModernTitleBarCheckBox, SuppressGameBarCheckBox, RustMinecraftCheckBox })
+                        ((FrameworkElement)((FrameworkElement)box.Parent).Parent).Visibility = Visibility.Collapsed;
                 SuppressGameBarCheckBox.IsChecked = GameBarFix.Enabled;
                 SuppressGameBarCheckBox.Checked += (s, e) => { GameBarFix.Enabled = true; GameBarFix.Apply(true); };
                 SuppressGameBarCheckBox.Unchecked += (s, e) => { GameBarFix.Enabled = false; GameBarFix.Apply(false); };
-                if (GameBarFix.Enabled) GameBarFix.Apply(true);
+                if (GameBarFix.Enabled && !WindowsInfo.IsBefore10) GameBarFix.Apply(true);
                 UseDiscreteGpuCheckBox.Checked += (s, e) => SaveSettings();
                 UseDiscreteGpuCheckBox.Unchecked += (s, e) => SaveSettings();
                 RustMinecraftCheckBox.Checked += (s, e) => OnRustMinecraftToggled();
@@ -1638,8 +1675,8 @@ namespace OrangLauncher
                 {
                     Version = ver,
                     Label = fellBack
-                        ? L("SETTINGS_JAVA_LABEL_FALLBACK", "Java {version} (Adoptium, {arch}, no 32-bit build available)", ("version", ver), ("arch", archLabel))
-                        : L("SETTINGS_JAVA_LABEL", "Java {version} (Adoptium, {arch})", ("version", ver), ("arch", archLabel)),
+                        ? L("SETTINGS_JAVA_LABEL_FALLBACK", "Java {version} ({arch}, no 32-bit build available)", ("version", ver), ("arch", archLabel))
+                        : L("SETTINGS_JAVA_LABEL", "Java {version} ({arch})", ("version", ver), ("arch", archLabel)),
                     Status = installed ? installedText : notInstalledText,
                     InstallButtonText = installText,
                     UninstallButtonText = uninstallText,
@@ -1851,16 +1888,20 @@ namespace OrangLauncher
         }
         private void AddMicrosoftAccountButton_Click(object sender, RoutedEventArgs e)
         {
+            if (AddMicrosoftAccount() is { } added)
+                OlMessageBox.Show(this, L("QT_ACCOUNT_ADDED", "Added account {name}", ("name", added.Username)), LocalizedAccounts, MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        private UserProfile? AddMicrosoftAccount()
+        {
             var login = new MicrosoftLoginDialog { Owner = this };
             if (login.ShowDialog() == true && login.ResultProfile != null)
             {
                 ProfileManager.Instance.AddOrUpdateProfile(login.ResultProfile, true);
-                OlMessageBox.Show(this, L("QT_ACCOUNT_ADDED", "Added account {name}", ("name", login.ResultProfile.Username)), LocalizedAccounts, MessageBoxButton.OK, MessageBoxImage.Information);
+                return login.ResultProfile;
             }
-            else if (login.Error != null)
-            {
+            if (login.Error != null)
                 OlMessageBox.Show(this, $"{L("MS_AUTH_FAIL", "Authentication failed")}\n{login.Error}", L("MS_AUTH_ERROR", "Microsoft sign-in"), MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            return null;
         }
         private void AddOfflineAccountButton_Click(object sender, RoutedEventArgs e)
         {

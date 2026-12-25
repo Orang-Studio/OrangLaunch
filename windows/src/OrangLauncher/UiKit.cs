@@ -319,7 +319,7 @@ namespace OrangLauncher
         }
         private static void RunOverride(string command, string target)
         {
-            var parts = LaunchService.SplitArgs(command);
+            var parts = Backend.GameArguments.SplitArgs(command);
             var psi = new ProcessStartInfo(parts[0]) { UseShellExecute = false };
             foreach (var a in parts.Skip(1)) psi.ArgumentList.Add(a);
             psi.ArgumentList.Add(target);
@@ -357,6 +357,26 @@ namespace OrangLauncher
         {
             var dlg = new Microsoft.Win32.OpenFileDialog { Title = title, Filter = filter, Multiselect = true };
             return dlg.ShowDialog(Owner) == true ? dlg.FileNames : null;
+        }
+        public static string? PickFolder(string title)
+        {
+#if NETFRAMEWORK
+            using var dlg = new System.Windows.Forms.FolderBrowserDialog { Description = title };
+            return dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK ? dlg.SelectedPath : null;
+#else
+            var dlg = new Microsoft.Win32.OpenFolderDialog { Title = title };
+            return dlg.ShowDialog(Owner) == true ? dlg.FolderName : null;
+#endif
+        }
+        public static FrameworkElement BrowseRow(TextBox box, Func<string?> pick)
+        {
+            var row = new DockPanel();
+            var button = Button(T("QT_BROWSE", "Browse"), () => { if (pick() is { } path) box.Text = path; });
+            button.Margin = new Thickness(8, 0, 0, 0);
+            DockPanel.SetDock(button, Dock.Right);
+            row.Children.Add(button);
+            row.Children.Add(box);
+            return row;
         }
         public static string? SaveFile(string title, string filter, string fileName)
         {

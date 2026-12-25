@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using OrangLauncher.Backend;
 using OrangLauncher.Managers;
 using OrangLauncher.Models;
 using static OrangLauncher.UiKit;
@@ -187,7 +188,7 @@ namespace OrangLauncher.Pages
             _custPath = TextBox();
             _custPath.IsReadOnly = true;
             var pathRow = new DockPanel();
-            var pathButtons = Row(8, Button(T("GAME_PROFILES_OPEN_BTN", "Open"), OpenFolder, "", "folder"));
+            var pathButtons = Row(8, Button(T("GAME_PROFILES_OPEN_BTN", "Open"), OpenFolder, "", "folder"), Button(T("QT_MOVE", "Move..."), MoveInstance));
             pathButtons.Margin = new Thickness(8, 0, 0, 0);
             DockPanel.SetDock(pathButtons, Dock.Right);
             pathRow.Children.Add(pathButtons);
@@ -236,10 +237,32 @@ namespace OrangLauncher.Pages
             }
             finally { _custFilling = false; }
             _custName.Text = inst.Name;
-            _custPath.Text = inst.BasePath;
+            _custPath.Text = FileLinks.Resolve(inst.BasePath);
             _custIconPath = !string.IsNullOrEmpty(inst.Icon) && File.Exists(inst.Icon) ? inst.Icon : "";
             SetIconChoice(_custIconPath.Length > 0 ? "__custom__" : "__default__");
             PreviewIcon();
+        }
+        private async void MoveInstance()
+        {
+            var inst = Instance!;
+            var title = T("QT_MOVE_INSTANCE", "Move instance");
+            if (PickFolder(T("QT_MOVE_TO_FOLDER", "Move instance to folder")) is not { } folder) return;
+            var target = Path.Combine(folder, inst.InstanceId);
+            if (Directory.Exists(target))
+            {
+                Error(title, T("QT_ALREADY_EXISTS", "{path} already exists.", ("path", target)));
+                return;
+            }
+            if (!Ask(title, T("QT_MOVE_CONFIRM_WIN", "Move all files to\n{path}?", ("path", target)))) return;
+            IsEnabled = false;
+            try
+            {
+                await Task.Run(() => InstanceManager.Instance.MoveInstance(inst, target));
+                Info(title, T("QT_MOVED_TO", "Moved to {path}", ("path", target)));
+            }
+            catch (Exception ex) { Error(title, ex.Message); }
+            finally { IsEnabled = true; }
+            LoadCustomization();
         }
         private void SaveCustomization()
         {
@@ -307,6 +330,8 @@ namespace OrangLauncher.Pages
             sp.Children.Add(hintBlock);
             return sp;
         }
+        private HorizonSettings? _horizon;
+        private HorizonSettings Horizon => _horizon ??= new HorizonSettings();
         private FrameworkElement BuildMemVideo()
         {
             var (scroll, body) = Page(new Thickness(18, 16, 18, 16));
@@ -329,6 +354,8 @@ namespace OrangLauncher.Pages
             _mvMemHint = Label(T("QT_MEM_HINT", "Detected system memory: {gb} GB. Sliders stop 1 GB below that so the desktop keeps breathing.", ("gb", SystemPerformanceHelper.GetTotalRamGB())), "hint", true);
             cb.Children.Add(_mvMemHint);
             body.Children.Add(card);
+            body.Children.Add(Horizon.Graphics);
+            body.Children.Add(Horizon.Extras);
             card = Card(T("QT_GRAPHICS", "Graphics"), out cb);
             cb.Children.Add(ToggleRow(T("QT_GPU_INSTANCE", "Run on the high-performance GPU"), T("QT_GPU_INSTANCE_DESC", "Sets the Windows graphics preference of this instance's Java to High performance. For laptops with two GPUs."), false, null, out _mvGpu));
             body.Children.Add(card);
@@ -387,6 +414,8 @@ namespace OrangLauncher.Pages
             _mvPre.Text = o.PreLaunchCmd;
             _mvWrap.Text = o.WrapperCmd;
             _mvPost.Text = o.PostExitCmd;
+            Horizon.Show(isHorizon);
+            if (isHorizon) Horizon.LoadGraphics(inst);
         }
         private void SaveMemVideo()
         {
@@ -412,6 +441,7 @@ namespace OrangLauncher.Pages
             o.PreLaunchCmd = _mvPre.Text.Trim();
             o.WrapperCmd = _mvWrap.Text.Trim();
             o.PostExitCmd = _mvPost.Text.Trim();
+            if (inst.IsHorizon) Horizon.SaveGraphics(inst);
             if (Save(T("QT_MEM_VIDEO_SAVED", "Memory & video settings saved")))
             {
                 try { LaunchService.ApplyVideoOptions(inst); InstanceManager.Instance.SaveInstances(); }
@@ -872,6 +902,7 @@ namespace OrangLauncher.Pages
                 T("QT_DEMO_MODE_DESC", "Passes --demo to the game. Use this if you want to try the Java Edition demo: it starts the demo world with the 5 in-game day limit, no account purchase needed."), false, null, out _otDemo);
             cb.Children.Add(_otDemoRow);
             body.Children.Add(card);
+            body.Children.Add(Horizon.Runtime);
             var card2 = Card(T("QT_DANGER", "Danger zone"), out var cb2);
             cb2.Children.Add(Bar(
                 Button(T("QT_DELETE_INSTANCE", "Delete this instance"), () => { if (Instance != null && _launcher.DeleteInstance(Instance)) _back(); }, "danger"),
@@ -895,6 +926,8 @@ namespace OrangLauncher.Pages
             _otLegacy.IsChecked = o.LegacyFixes;
             _otAnti.IsChecked = o.AntiBan;
             _otDemo.IsChecked = o.Demo;
+            Horizon.Show(isHorizon);
+            if (isHorizon) Horizon.LoadRuntime(inst);
         }
         private void SaveOther()
         {
@@ -902,6 +935,7 @@ namespace OrangLauncher.Pages
             o.LegacyFixes = _otLegacy.IsChecked == true;
             o.AntiBan = _otAnti.IsChecked == true;
             o.Demo = _otDemo.IsChecked == true;
+            if (Instance.IsHorizon) Horizon.SaveRuntime(Instance);
             Save(T("QT_OTHER_SAVED", "Other settings saved"));
         }
 
@@ -910,6 +944,11 @@ namespace OrangLauncher.Pages
         private JavaCombo _vrJava = null!;
         private TextBlock _vrJavaLabel = null!, _vrJavaHint = null!;
         private TextBlock _vrStatus = null!, _vrInstalled = null!;
+        private Border _vrLwjglCard = null!;
+        private ComboBox _vrLwjgl = null!;
+        private CheckBox _vrAdvanced = null!;
+        private readonly TextBox _vrLwjglFolder = TextBox(), _vrGlfw = TextBox(), _vrOpenAl = TextBox();
+        private static List<string> _lwjglVersions = new();
         private bool _vrLoading;
         private int _vrToken;
         private FrameworkElement BuildVersions()
@@ -955,12 +994,23 @@ namespace OrangLauncher.Pages
             Grid.SetColumn(_vrJava, 1);
             form.Children.Add(_vrJava);
             cb.Children.Add(form);
-            _vrJavaHint = Label(T("QT_JAVA_RUNTIME_HINT", "Automatic picks the Java version this Minecraft release needs (8, 17 or 21) and downloads it when missing."), "hint", true);
+            _vrJavaHint = Label(T("QT_JAVA_RUNTIME_HINT", "Automatic picks the Java version this Minecraft release needs and downloads it when missing."), "hint", true);
             cb.Children.Add(_vrJavaHint);
             _vrStatus = Label("", "hint", true);
             _vrStatus.Margin = new Thickness(0, 6, 0, 0);
             cb.Children.Add(_vrStatus);
             body.Children.Add(card);
+            _vrLwjglCard = Card(T("QT_NATIVE_LIBS", "Native libraries (LWJGL)"), out cb);
+            _vrLwjgl = Combo(300);
+            _vrLwjgl.HorizontalAlignment = HorizontalAlignment.Left;
+            cb.Children.Add(FormRow(T("QT_LWJGL_VERSION", "LWJGL version"), _vrLwjgl, T("LWJGL_HINT", "The library Minecraft uses for its window, graphics and sound.")));
+            var advanced = new StackPanel { Visibility = Visibility.Collapsed };
+            advanced.Children.Add(FormRow(T("LWJGL_FOLDER", "Custom LWJGL folder"), BrowseRow(_vrLwjglFolder, () => PickFolder(T("QT_SELECT_LWJGL_FOLDER", "Select LWJGL folder")))));
+            advanced.Children.Add(FormRow(T("GLFW_LIBRARY", "Custom GLFW library"), BrowseRow(_vrGlfw, () => PickFile(T("QT_SELECT_GLFW", "Select GLFW library"), Filter(("GLFW", "*.dll"))))));
+            advanced.Children.Add(FormRow(T("OPENAL_LIBRARY", "Custom OpenAL library"), BrowseRow(_vrOpenAl, () => PickFile(T("QT_SELECT_OPENAL", "Select OpenAL library"), Filter(("OpenAL", "*.dll"))))));
+            cb.Children.Add(ToggleRow(T("QT_LWJGL_ADVANCED", "Show advanced native library options"), "", false, on => advanced.Visibility = on ? Visibility.Visible : Visibility.Collapsed, out _vrAdvanced));
+            cb.Children.Add(advanced);
+            body.Children.Add(_vrLwjglCard);
             body.Children.Add(Bar(
                 Button(T("QT_SAVE", "Save"), SaveVersions, "accent"),
                 Button(T("QT_REINSTALL", "Reinstall game files"), Reinstall, "", "refresh"),
@@ -979,6 +1029,27 @@ namespace OrangLauncher.Pages
             _vrJava.Visibility = vis;
             _vrJavaHint.Visibility = vis;
             _vrStatus.Visibility = vis;
+            _vrLwjglCard.Visibility = vis;
+        }
+        private async void FillLwjgl()
+        {
+            var options = Instance!.Options;
+            _vrLwjglFolder.Text = options.LwjglFolder;
+            _vrGlfw.Text = options.GlfwPath;
+            _vrOpenAl.Text = options.OpenAlPath;
+            _vrAdvanced.IsChecked = options.LwjglFolder.Length + options.GlfwPath.Length + options.OpenAlPath.Length > 0;
+            ShowLwjgl(options.LwjglVersion);
+            if (_lwjglVersions.Count > 0) return;
+            try { _lwjglVersions = await LwjglVersions.ListAsync(); }
+            catch (Exception ex) { _launcher.AppendLog($"[LWJGL] {ex.Message}"); return; }
+            ShowLwjgl(SelectedTag(_vrLwjgl) as string ?? "");
+        }
+        private void ShowLwjgl(string selected)
+        {
+            _vrLwjgl.Items.Clear();
+            _vrLwjgl.Items.Add(Item(T("LWJGL_STOCK", "Same as Minecraft (recommended)"), ""));
+            foreach (var version in _lwjglVersions.Append(selected).Where(v => v.Length > 0).Distinct()) _vrLwjgl.Items.Add(Item(version, version));
+            SelectTag(_vrLwjgl, selected);
         }
         private async void VrLoaderVersions()
         {
@@ -1035,6 +1106,7 @@ namespace OrangLauncher.Pages
                 _vrJava.Fill(inst.JavaPath);
             }
             finally { _vrLoading = false; }
+            FillLwjgl();
             UpdateVersionsJavaVisibility(inst.IsHorizon);
             VrLoaderVersions();
             if (inst.IsHorizon)
@@ -1081,6 +1153,10 @@ namespace OrangLauncher.Pages
             inst.LoaderVersion = lv;
             if (changed) inst.InstalledVersionName = null;
             inst.JavaPath = _vrJava.JavaPath;
+            inst.Options.LwjglVersion = SelectedTag(_vrLwjgl) as string ?? "";
+            inst.Options.LwjglFolder = _vrLwjglFolder.Text.Trim();
+            inst.Options.GlfwPath = _vrGlfw.Text.Trim();
+            inst.Options.OpenAlPath = _vrOpenAl.Text.Trim();
             if (Save(T("QT_VERSIONS_SAVED", "Versions saved"))) LoadVersions();
         }
         private void Reinstall()

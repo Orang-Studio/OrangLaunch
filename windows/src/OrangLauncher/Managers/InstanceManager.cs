@@ -155,7 +155,7 @@ namespace OrangLauncher.Managers
                 Options = source.Options.Clone()
             };
             Directory.CreateDirectory(dup.MinecraftDir);
-            foreach (var rel in new[] { "mods", "config", "resourcepacks", "shaderpacks", "saves", "options.txt", "servers.dat" })
+            foreach (var rel in new[] { "mods", "horizon-mods", HorizonClient.NativeModsFolder, "horizon-mods.txt", "horizon-graphics.txt", "horizon-extras.txt", "horizon-controller.txt", "config", "resourcepacks", "shaderpacks", "saves", "options.txt", "servers.dat" })
             {
                 var src = Path.Combine(source.MinecraftDir, rel);
                 var dst = Path.Combine(dup.MinecraftDir, rel);
@@ -210,16 +210,47 @@ namespace OrangLauncher.Managers
             SaveInstances();
             return data;
         }
-        public static void CopyDirectory(string sourceDir, string destDir)
+        public static void CopyDirectory(string sourceDir, string destDir, bool keepLinks = false)
         {
             Directory.CreateDirectory(destDir);
             foreach (var file in Directory.GetFiles(sourceDir))
                 File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), true);
             foreach (var dir in Directory.GetDirectories(sourceDir))
             {
-                if (FileLinks.IsLink(dir)) continue;
-                CopyDirectory(dir, Path.Combine(destDir, Path.GetFileName(dir)));
+                var copy = Path.Combine(destDir, Path.GetFileName(dir));
+                if (!FileLinks.IsLink(dir)) CopyDirectory(dir, copy, keepLinks);
+                else if (keepLinks) FileLinks.CreateDirectoryJunction(copy, FileLinks.Resolve(dir));
             }
+        }
+        public void MoveInstance(MinecraftInstance instance, string target)
+        {
+            var source = FileLinks.Resolve(instance.BasePath);
+            if (Path.GetFullPath(target + Path.DirectorySeparatorChar).StartsWith(Path.GetFullPath(source + Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                throw new IOException(LocalizationManager.GetString("MOVE_INSIDE_ITSELF", "Pick a folder outside this instance."));
+            var old = $"{source}.old";
+            // copy first so a failed move never loses a world
+            try
+            {
+                CopyDirectory(source, target, true);
+                Directory.Move(source, old);
+            }
+            catch
+            {
+                if (Directory.Exists(target)) Directory.Delete(target, true);
+                throw;
+            }
+            try
+            {
+                if (FileLinks.IsLink(instance.BasePath)) FileLinks.RemoveLink(instance.BasePath);
+                FileLinks.CreateDirectoryJunction(instance.BasePath, target);
+            }
+            catch
+            {
+                Directory.Move(old, source);
+                if (!Directory.Exists(instance.BasePath)) FileLinks.CreateDirectoryJunction(instance.BasePath, source);
+                throw;
+            }
+            Directory.Delete(old, true);
         }
         public bool RemoveInstance(string id)
         {
@@ -231,8 +262,10 @@ namespace OrangLauncher.Managers
             try
             {
                 FileLinks.RemoveLinksUnder(instance.MinecraftDir);
-                if (Directory.Exists(instance.BasePath))
-                    Directory.Delete(instance.BasePath, true);
+                var files = FileLinks.Resolve(instance.BasePath);
+                if (files != instance.BasePath) FileLinks.RemoveLink(instance.BasePath);
+                if (Directory.Exists(files))
+                    Directory.Delete(files, true);
             }
             catch { }
             return true;
