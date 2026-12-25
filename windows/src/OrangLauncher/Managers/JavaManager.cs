@@ -116,7 +116,12 @@ namespace OrangLauncher.Managers
                 if (Directory.Exists(old)) Directory.Delete(old, true);
                 // a running game keeps its files open, the move then fails and the old Java stays
                 if (Directory.Exists(installDir)) Directory.Move(installDir, old);
-                Directory.Move(stage, installDir);
+                try { Directory.Move(stage, installDir); }
+                catch when (Directory.Exists(old))
+                {
+                    Directory.Move(old, installDir);
+                    throw;
+                }
                 ReportProgress($"{label} installed successfully!");
                 ReportPercent(100);
             }
