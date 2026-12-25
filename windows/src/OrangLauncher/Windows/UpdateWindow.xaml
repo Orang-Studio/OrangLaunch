@@ -36,9 +36,9 @@
                             <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="14"
                                        Foreground="{DynamicResource FgPrimaryBrush}"/>
                             <TextBlock FontSize="12" Foreground="{DynamicResource FgSecondaryBrush}">
-                                <Run Text="{loc:T UPDWIN_CURRENT, 'Current:'}"/><Run Text=" "/><Run Text="{Binding CurrentVersion}"/>
+                                <Run Text="{loc:T UPDWIN_CURRENT, 'Current:'}"/><Run Text=" "/><Run Text="{Binding CurrentVersion, Mode=OneWay}"/>
                                 <Run Text=" → "/>
-                                <Run Text="{Binding LatestVersion}" 
+                                <Run Text="{Binding LatestVersion, Mode=OneWay}" 
                                      Foreground="{DynamicResource AccentPrimaryBrush}"/>
                             </TextBlock>
                         </StackPanel>

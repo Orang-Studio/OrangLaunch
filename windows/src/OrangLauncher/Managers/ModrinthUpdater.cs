@@ -19,9 +19,9 @@ namespace OrangLauncher.Managers
         public static async Task<List<UpdateCandidate>> ScanHorizonAsync(string directory,
             Action<int, int, string>? progress, CancellationToken ct)
         {
-            var files = Directory.Exists(directory)
-                ? Directory.GetFiles(directory, "*.hmod").Concat(Directory.GetFiles(directory, "*.hmod.disabled")).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList()
-                : new List<string>();
+            var files = new[] { directory, HorizonClient.NativeFolderFor(directory) }.Where(Directory.Exists)
+                .SelectMany(d => Directory.GetFiles(d).Where(f => f.EndsWith(".hmod", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".hmod.disabled", StringComparison.OrdinalIgnoreCase)))
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
             var result = new List<UpdateCandidate>();
             var instanceMcDir = Directory.GetParent(directory)?.FullName;
             for (int i = 0; i < files.Count; i++)
@@ -109,7 +109,7 @@ namespace OrangLauncher.Managers
             var tmp = Path.Combine(Path.GetTempPath(), "orang_upd_" + Guid.NewGuid().ToString("N") + "_" + c.NewFileName);
             try
             {
-                await ModrinthClient.DownloadFileAsync(c.Url, tmp);
+                await ModrinthClient.DownloadFileAsync(c.Url, tmp, hash: c.Sha1);
                 if (!string.IsNullOrEmpty(c.Sha1) && !ModrinthClient.Sha1(tmp).Equals(c.Sha1, StringComparison.OrdinalIgnoreCase))
                     return (false, LocalizationManager.GetString("QT_UPD_HASH", "Downloaded file hash mismatch"));
                 var target = Path.Combine(dir, c.NewFileName);
