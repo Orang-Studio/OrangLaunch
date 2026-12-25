@@ -22,6 +22,7 @@ namespace OrangLauncher
         public string? DownloadUrl { get; set; }
         public string? FileName { get; set; }
         public string? VersionId { get; set; }
+        public Managers.ModrinthVersionFile? File { get; set; }
     }
     public partial class ModDetailsWindow : Window
     {
@@ -94,6 +95,12 @@ namespace OrangLauncher
                     }
                     return;
                 }
+                if (_source == "curseforge")
+                {
+                    _projectSlug = (await Managers.CurseForgeClient.GetProjectAsync(_projectId))?.Slug ?? _projectId;
+                    await RenderMarkdownAsync(await Managers.CurseForgeClient.GetDescriptionAsync(_projectId), true);
+                    return;
+                }
                 using var client = new HttpClient();
                 client.DefaultRequestHeaders.Add("User-Agent", "OrangLauncher/1.0 (github.com/Orang-Studio/OrangLaunch)");
                 var response = await client.GetStringAsync($"https://api.modrinth.com/v2/project/{_projectId}");
@@ -115,7 +122,7 @@ namespace OrangLauncher
                 AboutWebView.Visibility = Visibility.Collapsed;
             }
         }
-        private async Task RenderMarkdownAsync(string markdown)
+        private async Task RenderMarkdownAsync(string markdown, bool isHtml = false)
         {
             try
             {
@@ -186,7 +193,7 @@ namespace OrangLauncher
     </style>
 </head>
 <body>
-{ConvertMarkdownToHtml(markdown)}
+{(isHtml ? markdown : ConvertMarkdownToHtml(markdown))}
 </body>
 </html>";
                 AboutWebView.NavigateToString(html);
@@ -254,17 +261,6 @@ namespace OrangLauncher
             if (inParagraph) result.Append("</p>");
             return result.ToString();
         }
-        private bool IsCompatibleWithTarget(List<string> gameVersions, List<string> loaders)
-        {
-            if (!string.IsNullOrEmpty(_gameVersion) && gameVersions.Count > 0 &&
-                !gameVersions.Any(g => string.Equals(g, _gameVersion, StringComparison.OrdinalIgnoreCase)))
-                return false;
-            var target = _modLoader?.ToLowerInvariant();
-            if (string.IsNullOrEmpty(target) || target is "vanilla" or "none" || loaders.Count == 0) return true;
-            var accepted = Managers.ModrinthClient.AcceptedLoaders(target);
-            return loaders.Any(l => accepted.Contains(l, StringComparer.OrdinalIgnoreCase));
-        }
-
         private async void LoadVersionsAsync()
         {
             try
@@ -295,78 +291,26 @@ namespace OrangLauncher
                     if (_versions.Count > 0) ShowChangelog(_versions[0], switchTab: false);
                     return;
                 }
-                using var client = new HttpClient();
-                client.DefaultRequestHeaders.Add("User-Agent", "OrangLauncher/1.0 (github.com/Orang-Studio/OrangLaunch)");
-                var url = $"https://api.modrinth.com/v2/project/{_projectId}/version";
-                var queryParts = new List<string>();
-                if (!string.IsNullOrEmpty(_gameVersion))
-                    queryParts.Add($"game_versions=[\"{Uri.EscapeDataString(_gameVersion)}\"]");
-                if (!string.IsNullOrEmpty(_modLoader) && _modLoader.ToLower() != "vanilla" && _modLoader.ToLower() != "none")
-                {
-                    var list = string.Join(",", Managers.ModrinthClient.AcceptedLoaders(_modLoader.ToLower()).Select(l => $"\"{l}\""));
-                    queryParts.Add("loaders=" + Uri.EscapeDataString($"[{list}]"));
-                }
-                if (queryParts.Count > 0)
-                    url += "?" + string.Join("&", queryParts);
-                var response = await client.GetStringAsync(url);
-                var versions = JsonSerializer.Deserialize<List<JsonElement>>(response);
+                var target = _modLoader.ToLowerInvariant();
+                if (target is "vanilla" or "none") target = "";
+                var versions = _source == "curseforge"
+                    ? await Managers.CurseForgeClient.GetFilesAsync(_projectId, _gameVersion, target)
+                    : await Managers.ModrinthClient.GetVersionsAsync(_projectId, _gameVersion, target);
                 _versions.Clear();
-                if (versions != null)
-                {
-                    foreach (var v in versions)
+                foreach (var v in versions)
+                    _versions.Add(new ProjectVersion
                     {
-                        var gameVersions = new List<string>();
-                        if (v.TryGetProperty("game_versions", out var gv))
-                        {
-                            foreach (var ver in gv.EnumerateArray())
-                                gameVersions.Add(ver.GetString() ?? "");
-                        }
-                        var loaders = new List<string>();
-                        if (v.TryGetProperty("loaders", out var ld))
-                        {
-                            foreach (var loader in ld.EnumerateArray())
-                                loaders.Add(loader.GetString() ?? "");
-                        }
-                        if (!IsCompatibleWithTarget(gameVersions, loaders)) continue;
-                        string? downloadUrl = null;
-                        string? fileName = null;
-                        if (v.TryGetProperty("files", out var files))
-                        {
-                            foreach (var file in files.EnumerateArray())
-                            {
-                                if (file.TryGetProperty("primary", out var primary) && primary.GetBoolean())
-                                {
-                                    downloadUrl = file.GetProperty("url").GetString();
-                                    fileName = file.GetProperty("filename").GetString();
-                                    break;
-                                }
-                            }
-                            if (downloadUrl == null)
-                            {
-                                var firstFile = files.EnumerateArray().GetEnumerator();
-                                if (firstFile.MoveNext())
-                                {
-                                    downloadUrl = firstFile.Current.GetProperty("url").GetString();
-                                    fileName = firstFile.Current.GetProperty("filename").GetString();
-                                }
-                            }
-                        }
-                        _versions.Add(new ProjectVersion
-                        {
-                            Name = v.TryGetProperty("name", out var vn) ? vn.GetString() : null,
-                            VersionNumber = v.GetProperty("version_number").GetString(),
-                            GameVersions = string.Join(", ", gameVersions.Count > 3 ? gameVersions.GetRange(0, 3).Concat([$"+{gameVersions.Count - 3} more"]) : gameVersions),
-                            Loaders = string.Join(", ", loaders),
-                            DatePublished = v.TryGetProperty("date_published", out var dp) 
-                                ? DateTime.Parse(dp.GetString() ?? "").ToString("MMM dd, yyyy") 
-                                : "",
-                            Changelog = v.TryGetProperty("changelog", out var cl) ? cl.GetString() : "",
-                            VersionId = v.GetProperty("id").GetString(),
-                            DownloadUrl = downloadUrl,
-                            FileName = fileName
-                        });
-                    }
-                }
+                        Name = v.Name,
+                        VersionNumber = v.VersionNumber,
+                        GameVersions = string.Join(", ", v.GameVersions.Count > 3 ? v.GameVersions.GetRange(0, 3).Concat([$"+{v.GameVersions.Count - 3} more"]) : v.GameVersions),
+                        Loaders = string.Join(", ", v.Loaders),
+                        DatePublished = v.DatePublished.ToString("MMM dd, yyyy"),
+                        Changelog = v.Changelog,
+                        VersionId = v.Id,
+                        DownloadUrl = v.PrimaryFile?.Url,
+                        FileName = v.PrimaryFile?.Filename,
+                        File = v.PrimaryFile
+                    });
                 VersionsListBox.ItemsSource = _versions;
                 if (_versions.Count > 0) ShowChangelog(_versions[0], switchTab: false);
             }
@@ -384,10 +328,16 @@ namespace OrangLauncher
                 : StripMarkdown(version.Changelog);
             if (switchTab) DetailsTabControl.SelectedIndex = 2;
         }
-        private void VersionsListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private async void VersionsListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (VersionsListBox.SelectedItem is ProjectVersion version)
-                ShowChangelog(version, switchTab: true);
+            if (VersionsListBox.SelectedItem is not ProjectVersion version) return;
+            if (_source == "curseforge" && version.Changelog == null)
+            {
+                try { version.Changelog = StripMarkdown(await Managers.CurseForgeClient.GetChangelogAsync(_projectId, version.VersionId ?? "")); }
+                catch { }
+                if (!ReferenceEquals(VersionsListBox.SelectedItem, version)) return;
+            }
+            ShowChangelog(version, switchTab: true);
         }
         internal static string StripMarkdown(string markdown)
         {
@@ -411,11 +361,15 @@ namespace OrangLauncher
             t = R(t, @"\n{3,}", "\n\n");
             return t.Trim();
         }
+        private string PageUrl() => _source switch
+        {
+            "horizon" => $"https://playhorizon.dev/mods/{_projectSlug}",
+            "curseforge" => Managers.CurseForgeClient.PageUrl(_projectType, _projectSlug),
+            _ => $"https://modrinth.com/{_projectType}/{_projectSlug}"
+        };
         private void CopyLinkButton_Click(object sender, RoutedEventArgs e)
         {
-            var url = _source == "horizon"
-                ? $"https://playhorizon.dev/mods/{_projectSlug}"
-                : $"https://modrinth.com/{_projectType}/{_projectSlug}";
+            var url = PageUrl();
             UiKit.SetClipboardText(url);
             CopyLinkButton.Content = Managers.LocalizationManager.GetString("MODDET_COPIED", "Copied!");
             var timer = new System.Windows.Threading.DispatcherTimer
@@ -431,9 +385,7 @@ namespace OrangLauncher
         }
         private void OpenInBrowserButton_Click(object sender, RoutedEventArgs e)
         {
-            var url = _source == "horizon"
-                ? $"https://playhorizon.dev/mods/{_projectSlug}"
-                : $"https://modrinth.com/{_projectType}/{_projectSlug}";
+            var url = PageUrl();
             try
             {
                 Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
@@ -466,14 +418,17 @@ namespace OrangLauncher
                         var savedPath = await Managers.HorizonClient.InstallProjectAsync(_projectId, basePath, mcDir, version.VersionNumber);
                         OlMessageBox.Show(Managers.LocalizationManager.T("MODDET_INSTALLED", "Installed {file} successfully!", ("file", Path.GetFileName(savedPath))), Managers.LocalizationManager.GetString("CONTENT_INSTALLED", "Installed"), MessageBoxButton.OK, MessageBoxImage.Information);
                     }
+                    else if (_projectType == "modpack")
+                    {
+                        var pack = await Managers.ModrinthClient.DownloadAsync(version.File!, Path.Combine(Path.GetTempPath(), "OrangLauncher", "modpacks"));
+                        var importer = new Managers.ModpackImporter();
+                        var (ok, message, _) = await Task.Run(() => _source == "curseforge" ? importer.ImportCurseForgeAsync(pack) : importer.ImportMrPackAsync(pack));
+                        if (!ok) throw new InvalidOperationException(message);
+                        OlMessageBox.Show(message, Managers.LocalizationManager.GetString("CONTENT_INSTALLED", "Installed"), MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
                     else
                     {
-                        Directory.CreateDirectory(basePath);
-                        using var client = new HttpClient();
-                        client.DefaultRequestHeaders.Add("User-Agent", "OrangLauncher/1.0 (github.com/Orang-Studio/OrangLaunch)");
-                        var fileBytes = await client.GetByteArrayAsync(version.DownloadUrl);
-                        var filePath = Path.Combine(basePath, version.FileName);
-                        await File.WriteAllBytesAsync(filePath, fileBytes);
+                        await Managers.ModrinthClient.DownloadAsync(version.File!, basePath);
                         OlMessageBox.Show(Managers.LocalizationManager.T("MODDET_INSTALLED", "Installed {file} successfully!", ("file", version.FileName)), Managers.LocalizationManager.GetString("CONTENT_INSTALLED", "Installed"), MessageBoxButton.OK, MessageBoxImage.Information);
                     }
                 }

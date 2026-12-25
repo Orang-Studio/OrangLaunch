@@ -2,6 +2,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using OrangLauncher.Backend;
 using OrangLauncher.Models;
 namespace OrangLauncher.Managers
 {
@@ -40,13 +41,7 @@ namespace OrangLauncher.Managers
         public const string OrangpackIndex = "orangpack.json";
         public event Action<string, double>? ProgressChanged;
         public event Action<string>? Log;
-        private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromMinutes(5) };
         private readonly List<string> _failed = new();
-        public ModpackImporter()
-        {
-            _httpClient.DefaultRequestHeaders.Add("User-Agent",
-                $"OrangLauncher/{UpdateManager.GetCurrentVersionString().TrimStart('v')} (github.com/Orang-Studio/OrangLaunch)");
-        }
         private static string T(string key, string def, params (string, object?)[] args) => LocalizationManager.T(key, def, args);
         private void Report(string text, double pct) => ProgressChanged?.Invoke(text, pct);
         private static JsonNode? ReadIndex(ZipArchive zip)
@@ -56,6 +51,8 @@ namespace OrangLauncher.Managers
             using var s = entry.Open();
             return JsonNode.Parse(s);
         }
+        public static string GameVersion(JsonNode index)
+            => index["dependencies"]?["minecraft"]?.ToString() ?? (index["game_versions"] as JsonArray)?.FirstOrDefault()?.ToString() ?? "";
         public static (string Loader, string Version) DetectLoader(JsonNode index)
         {
             var deps = index["dependencies"] as JsonObject;
@@ -97,7 +94,7 @@ namespace OrangLauncher.Managers
                     Report(T("QT_IMPORTING_MODPACK", "Importing modpack..."), 0);
                     var index = ReadIndex(zip);
                     if (index == null) return (false, "Invalid modpack: modrinth.index.json not found", null);
-                    var gameVersion = index["dependencies"]?["minecraft"]?.GetValue<string>() ?? "";
+                    var gameVersion = GameVersion(index);
                     if (string.IsNullOrEmpty(gameVersion)) return (false, "Invalid modpack: no Minecraft version found in modrinth.index.json", null);
                     var packName = index["name"]?.GetValue<string>() ?? Path.GetFileNameWithoutExtension(mrpackPath);
                     var (loader, loaderVersion) = DetectLoader(index);
@@ -143,7 +140,7 @@ namespace OrangLauncher.Managers
                         try { if (target != null && File.Exists(target)) File.Delete(target); } catch { }
                     }
                 }
-                var gameVersion = index["dependencies"]?["minecraft"]?.GetValue<string>() ?? instance.Version;
+                var gameVersion = GameVersion(index) is { Length: > 0 } packVersion ? packVersion : instance.Version;
                 var (loader, loaderVersion) = DetectLoader(index);
                 bool changed = instance.Version != gameVersion || instance.LoaderKey != loader || (instance.LoaderVersion ?? "") != loaderVersion;
                 instance.Version = gameVersion;
@@ -178,20 +175,19 @@ namespace OrangLauncher.Managers
                     var dest = ResolveInside(instance.MinecraftDir, path);
                     if (dest == null) return;
                     var sha1 = f["hashes"]?["sha1"]?.GetValue<string>();
-                    if (File.Exists(dest) && sha1 != null && ModrinthClient.Sha1(dest).Equals(sha1, StringComparison.OrdinalIgnoreCase)) return;
                     var urls = (f["downloads"] as JsonArray)?.Select(u => u?.GetValue<string>()).Where(u => !string.IsNullOrEmpty(u)).ToList() ?? new();
                     bool ok = false;
                     foreach (var url in urls)
                     {
                         try
                         {
-                            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                            var bytes = await _httpClient.GetByteArrayAsync(url!);
-                            await File.WriteAllBytesAsync(dest, bytes);
+                            // without a hash an old file cannot be trusted
+                            if (string.IsNullOrEmpty(sha1)) await Downloader.GetAsync(url!, dest);
+                            else await Downloader.IfMissingAsync(dest, url!, sha1);
                             ok = true;
                             break;
                         }
-                        catch { }
+                        catch (Exception ex) { Log?.Invoke($"[MRPACK] {path}: {ex.Message}"); }
                     }
                     if (!ok) lock (_failed) _failed.Add(path);
                 }
@@ -203,6 +199,7 @@ namespace OrangLauncher.Managers
                 }
             });
             await Task.WhenAll(tasks);
+            await InstallNamedDependenciesAsync(index, instance);
             Report(T("QT_EXTRACTING_OVERRIDES", "Extracting overrides..."), 88);
             foreach (var entry in zip.Entries)
             {
@@ -219,6 +216,28 @@ namespace OrangLauncher.Managers
             await SaveMetadataAsync(zip, index, instance, sourcePath, files);
             ApplyOrangpackSettings(zip, index, instance);
             Report(T("QT_READY", "Ready"), 100);
+        }
+        private async Task InstallNamedDependenciesAsync(JsonNode index, MinecraftInstance instance)
+        {
+            if (index["dependencies"] is not JsonObject deps) return;
+            foreach (var (key, projectId) in new[]
+            {
+                ("fabric-api", "P7dR8mSH"), ("quilted-fabric-api", "qvIfYCYJ"), ("quilt-standard-libraries", "qvIfYCYJ"),
+                ("cloth-config", "9s6osm5g"), ("architectury-api", "lhGA9TYQ"), ("modmenu", "mOgUt4GM"), ("fabric-language-kotlin", "Ha28R6CL")
+            })
+            {
+                if (!deps.ContainsKey(key)) continue;
+                try
+                {
+                    var loader = instance.LoaderKey is "vanilla" or "" ? "fabric" : instance.LoaderKey;
+                    if (await ModrinthClient.InstallAsync(projectId, instance.ModsDir, instance.Version, loader) == null) lock (_failed) _failed.Add(key);
+                }
+                catch (Exception ex)
+                {
+                    Log?.Invoke($"[MRPACK] {key}: {ex.Message}");
+                    lock (_failed) _failed.Add(key);
+                }
+            }
         }
         private async Task SaveMetadataAsync(ZipArchive zip, JsonNode index, MinecraftInstance instance, string sourcePath, List<JsonNode> files)
         {
@@ -290,6 +309,11 @@ namespace OrangLauncher.Managers
                         parsed.PreLaunchCmd = instance.Options.PreLaunchCmd;
                         parsed.WrapperCmd = instance.Options.WrapperCmd;
                         parsed.PostExitCmd = instance.Options.PostExitCmd;
+                        parsed.HorizonClientPath = instance.Options.HorizonClientPath;
+                        parsed.HorizonPreparePath = instance.Options.HorizonPreparePath;
+                        parsed.LwjglFolder = instance.Options.LwjglFolder;
+                        parsed.GlfwPath = instance.Options.GlfwPath;
+                        parsed.OpenAlPath = instance.Options.OpenAlPath;
                         instance.Options = parsed;
                     }
                 }
@@ -354,38 +378,8 @@ namespace OrangLauncher.Managers
                 var files = (manifest["files"] as JsonArray)?.Where(f => f != null).Select(f => f!).ToList() ?? new();
                 var required = files.Where(f => f["required"]?.GetValue<bool>() != false).ToList();
                 var optional = files.Count - required.Count;
-                var apiKey = Environment.GetEnvironmentVariable("CURSEFORGE_API_KEY") ?? "";
-                int downloaded = 0;
-                var failed = new List<string>();
-                foreach (var f in required)
-                {
-                    var pid = f["projectID"]?.ToString();
-                    var fid = f["fileID"]?.ToString();
-                    if (!string.IsNullOrEmpty(apiKey))
-                    {
-                        try
-                        {
-                            using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.curseforge.com/v1/mods/{pid}/files/{fid}/download-url");
-                            req.Headers.Add("x-api-key", apiKey);
-                            var resp = await _httpClient.SendAsync(req);
-                            if (resp.IsSuccessStatusCode)
-                            {
-                                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
-                                var url = doc.RootElement.GetProperty("data").GetString();
-                                if (!string.IsNullOrEmpty(url))
-                                {
-                                    var name = Uri.UnescapeDataString(url.Split('/').Last().Split('?')[0]);
-                                    Directory.CreateDirectory(instance.ModsDir);
-                                    await File.WriteAllBytesAsync(Path.Combine(instance.ModsDir, name), await _httpClient.GetByteArrayAsync(url));
-                                    downloaded++;
-                                    continue;
-                                }
-                            }
-                        }
-                        catch (Exception ex) { Log?.Invoke($"[CurseForge] Failed to download {pid}/{fid}: {ex.Message}"); }
-                    }
-                    failed.Add($"{pid}/{fid}");
-                }
+                var failed = await DownloadCurseForgeFilesAsync(required, instance);
+                var downloaded = required.Count - failed;
                 InstanceManager.Instance.SaveInstances();
                 var parts = new List<string>
                 {
@@ -394,8 +388,8 @@ namespace OrangLauncher.Managers
                     T("QT_CF_OVERRIDES", "Override files copied: {n}", ("n", copied)),
                     T("QT_CF_MODS", "Mods downloaded: {done}/{total}", ("done", downloaded), ("total", required.Count))
                 };
-                if (failed.Count > 0)
-                    parts.Add("\n" + T("QT_CF_MANUAL", "{n} mod(s) need manual download (no API key or download failed).\nSet CURSEFORGE_API_KEY env var, or download mods manually from CurseForge\nand place them in: {path}", ("n", failed.Count), ("path", instance.ModsDir)));
+                if (failed > 0)
+                    parts.Add("\n" + T("QT_CF_MANUAL", "{n} mod(s) could not be downloaded. Get them from CurseForge\nand place them in: {path}", ("n", failed), ("path", instance.ModsDir)));
                 if (optional > 0) parts.Add(T("QT_CF_OPTIONAL", "Optional mods not included: {n}", ("n", optional)));
                 return (true, string.Join("\n", parts), instance.InstanceId);
             }
@@ -403,6 +397,48 @@ namespace OrangLauncher.Managers
             {
                 return (false, T("QT_IMPORT_FAILED", "Import failed") + $": {ex.Message}", null);
             }
+        }
+        private async Task<int> DownloadCurseForgeFilesAsync(List<JsonNode> required, MinecraftInstance instance)
+        {
+            if (required.Count == 0) return 0;
+            if (!CurseForgeClient.CanDownload) return required.Count;
+            var ids = required.Select(f => long.TryParse(f["fileID"]?.ToString(), out var id) ? id : 0).Where(id => id > 0).ToList();
+            var files = new List<ModrinthVersion>();
+            try
+            {
+                for (int i = 0; i < ids.Count; i += 500)
+                    files.AddRange(await CurseForgeClient.GetFilesByIdAsync(ids.Skip(i).Take(500)));
+            }
+            catch (Exception ex) { Log?.Invoke($"[CurseForge] File list failed: {ex.Message}"); }
+            int done = 0, ok = 0;
+            using var gate = new SemaphoreSlim(6);
+            await Task.WhenAll(files.Select(async file =>
+            {
+                await gate.WaitAsync();
+                try
+                {
+                    var path = await ModrinthClient.DownloadAsync(file.PrimaryFile!, instance.ModsDir);
+                    if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) MovePackZip(path, instance);
+                    Interlocked.Increment(ref ok);
+                }
+                catch (Exception ex) { Log?.Invoke($"[CurseForge] Failed to download {file.ProjectId}/{file.Id}: {ex.Message}"); }
+                finally
+                {
+                    var n = Interlocked.Increment(ref done);
+                    Report(T("QT_DOWNLOADING_N", "Downloading files {done}/{total}", ("done", n), ("total", files.Count)), 5 + n * 90.0 / files.Count);
+                    gate.Release();
+                }
+            }));
+            return required.Count - ok;
+        }
+        // curseforge packs list shaders and resource packs next to the mods
+        private static void MovePackZip(string path, MinecraftInstance instance)
+        {
+            bool shader;
+            using (var zip = ZipFile.OpenRead(path)) shader = zip.Entries.Any(e => e.FullName.StartsWith("shaders/"));
+            var dir = shader ? instance.ShaderPacksDir : instance.ResourcePacksDir;
+            Directory.CreateDirectory(dir);
+            File.Move(path, Path.Combine(dir, Path.GetFileName(path)), true);
         }
         private static string? ResolveInside(string baseDir, string relativePath)
         {

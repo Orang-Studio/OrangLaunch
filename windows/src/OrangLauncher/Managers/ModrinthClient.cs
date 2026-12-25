@@ -36,7 +36,8 @@ namespace OrangLauncher.Managers
     public class ModrinthVersionFile
     {
         [JsonPropertyName("url")] public string Url { get; set; } = "";
-        [JsonPropertyName("filename")] public string Filename { get; set; } = "";
+        private string _filename = "";
+        [JsonPropertyName("filename")] public string Filename { get => _filename; set => _filename = value.Split('/', '\\').Last(); }
         [JsonPropertyName("primary")] public bool Primary { get; set; }
         [JsonPropertyName("size")] public long Size { get; set; }
         [JsonPropertyName("hashes")] public ModrinthHashes Hashes { get; set; } = new();
@@ -53,6 +54,7 @@ namespace OrangLauncher.Managers
         [JsonPropertyName("files")] public List<ModrinthVersionFile> Files { get; set; } = new();
         [JsonPropertyName("date_published")] public DateTime DatePublished { get; set; }
         [JsonPropertyName("version_type")] public string VersionType { get; set; } = "release";
+        [JsonPropertyName("changelog")] public string? Changelog { get; set; }
         public ModrinthVersionFile? PrimaryFile => Files.FirstOrDefault(f => f.Primary) ?? Files.FirstOrDefault();
     }
 
@@ -79,6 +81,14 @@ namespace OrangLauncher.Managers
             var url = $"{BaseUrl}/search?query={Uri.EscapeDataString(query ?? "")}&facets={facetsJson}&index={sort}&offset={offset}&limit={limit}";
             var json = await Http.GetStringAsync(url);
             return JsonSerializer.Deserialize<ModrinthSearchResult>(json) ?? new ModrinthSearchResult();
+        }
+
+        public static async Task<List<string>> GetCategoriesAsync(string projectType)
+        {
+            using var doc = JsonDocument.Parse(await Http.GetStringAsync($"{BaseUrl}/tag/category"));
+            return doc.RootElement.EnumerateArray()
+                .Where(c => c.GetProperty("header").GetString() == "categories" && c.GetProperty("project_type").GetString() == projectType)
+                .Select(c => c.GetProperty("name").GetString() ?? "").Distinct().OrderBy(n => n, StringComparer.Ordinal).ToList();
         }
 
         public static async Task<List<ModrinthVersion>> GetVersionsAsync(string idOrSlug, string? mcVersion = null, string? loader = null)
@@ -201,34 +211,20 @@ namespace OrangLauncher.Managers
             var version = PickBestVersion(versions);
             var file = version?.PrimaryFile;
             if (file == null) return null;
-            Directory.CreateDirectory(destDir);
-            var destPath = Path.Combine(destDir, file.Filename);
-            await DownloadFileAsync(file.Url, destPath, file.Size, progress);
-            return destPath;
+            return await DownloadAsync(file, destDir, progress);
         }
 
-        public static async Task DownloadFileAsync(string url, string destPath, long expectedSize = 0, IProgress<double>? progress = null)
+        public static async Task<string> DownloadAsync(ModrinthVersionFile file, string destDir, IProgress<double>? progress = null)
         {
-            using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
-            response.EnsureSuccessStatusCode();
-            var total = response.Content.Headers.ContentLength ?? expectedSize;
-            Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-            var tmp = destPath + ".part";
-            await using (var src = await response.Content.ReadAsStreamAsync())
-            await using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
-            {
-                var buffer = new byte[81920];
-                long readTotal = 0;
-                int read;
-                while ((read = await src.ReadAsync(buffer)) > 0)
-                {
-                    await dst.WriteAsync(buffer.AsMemory(0, read));
-                    readTotal += read;
-                    if (total > 0) progress?.Report((double)readTotal / total);
-                }
-            }
-            File.Move(tmp, destPath, true);
+            if (file.Filename.Length == 0) throw new InvalidDataException($"File has no name: {file.Url}");
+            var dest = Path.Combine(destDir, file.Filename);
+            await DownloadFileAsync(file.Url, dest, file.Size, progress, file.Hashes.Sha512 ?? file.Hashes.Sha1);
+            return dest;
         }
+
+        public static Task DownloadFileAsync(string url, string destPath, long expectedSize = 0, IProgress<double>? progress = null, string? hash = null)
+            => Backend.Downloader.GetAsync(url, destPath, hash, expectedSize,
+                (done, total) => { if (total > 0) progress?.Report((double)done / total); });
 
         public static async Task<byte[]?> GetIconAsync(string? iconUrl)
         {
@@ -237,16 +233,8 @@ namespace OrangLauncher.Managers
             catch { return null; }
         }
 
-        public static string Sha1(string path)
-        {
-            using var s = File.OpenRead(path);
-            return Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(s)).ToLowerInvariant();
-        }
+        public static string Sha1(string path) => Backend.Downloader.HashFile(path, 40);
 
-        public static string Sha512(string path)
-        {
-            using var s = File.OpenRead(path);
-            return Convert.ToHexString(System.Security.Cryptography.SHA512.HashData(s)).ToLowerInvariant();
-        }
+        public static string Sha512(string path) => Backend.Downloader.HashFile(path, 128);
     }
 }

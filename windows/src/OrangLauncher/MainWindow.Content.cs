@@ -10,6 +10,11 @@ using OrangLauncher.Models;
 
 namespace OrangLauncher
 {
+    public record ContentFilterOption(string Value, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
     public class ContentItemVm : INotifyPropertyChanged
     {
         public string Title { get; set; } = "";
@@ -41,6 +46,9 @@ namespace OrangLauncher
         private readonly ObservableCollection<ContentItemVm> _contentItems = new();
         private DetectedGameSetup? _contentDefaultSetup;
         private bool _suppressContentSearch;
+        private int _contentSearchToken;
+        private const string InstanceFilter = "instance";
+        private readonly Dictionary<string, List<ContentFilterOption>> _contentCategories = new();
 
         private (string? Version, string? Loader) GetContentTargetSetup(MinecraftInstance? instance)
         {
@@ -77,7 +85,13 @@ namespace OrangLauncher
                     ((ComboBoxItem)ContentSortComboBox.Items[1]).Content = LocalizationManager.GetString("CONTENT_SORT_DOWNLOADS", "Downloads");
                     ((ComboBoxItem)ContentSortComboBox.Items[2]).Content = LocalizationManager.GetString("CONTENT_SORT_NEWEST", "Newest");
                     ((ComboBoxItem)ContentSortComboBox.Items[3]).Content = LocalizationManager.GetString("CONTENT_SORT_UPDATED", "Recently Updated");
+                    ((ComboBoxItem)ContentSortComboBox.Items[4]).Content = LocalizationManager.GetString("QT_SORT_FOLLOWS", "Follows");
                 }
+                ContentVersionLabel.Text = LocalizationManager.GetString("QT_FILTER_VERSION", "Game version") + ":";
+                ContentLoaderLabel.Text = LocalizationManager.GetString("QT_FILTER_LOADER", "Loader") + ":";
+                ContentKindLabel.Text = LocalizationManager.GetString("QT_HORIZON_KIND_FILTER", "Mod type") + ":";
+                ContentCategoryLabel.Text = LocalizationManager.GetString("QT_FILTER_CATEGORY", "Category") + ":";
+                if (_contentInitialized) FillContentFilters();
                 ContentPrevButton.Content = LocalizationManager.GetString("CONTENT_PREV", "Previous");
                 ContentNextButton.Content = LocalizationManager.GetString("CONTENT_NEXT", "Next");
                 SkinBodyViewer.ToolTip = LocalizationManager.GetString("SKIN_DRAG_HINT", "Drag to rotate");
@@ -104,7 +118,101 @@ namespace OrangLauncher
             _contentInitialized = true;
             ContentResultsList.ItemsSource = _contentItems;
             RefreshContentInstances();
+            ResetContentFilters();
             _ = RunContentSearchAsync();
+            _ = LoadContentVersionsAsync();
+        }
+
+        private static ContentFilterOption AnyFilter => new("", LocalizationManager.GetString("QT_FILTER_ANY", "Any"));
+
+        private static string FilterValue(ComboBox combo) => (combo.SelectedItem as ContentFilterOption)?.Value ?? "";
+
+        private void FillFilter(ComboBox combo, IEnumerable<ContentFilterOption> options, string? pick = null)
+        {
+            var value = pick ?? FilterValue(combo);
+            var list = options.ToList();
+            var prev = _suppressContentSearch;
+            _suppressContentSearch = true;
+            try
+            {
+                combo.ItemsSource = list;
+                combo.SelectedIndex = Math.Max(0, list.FindIndex(o => o.Value == value));
+            }
+            finally { _suppressContentSearch = prev; }
+        }
+
+        private void FillContentFilters(string? pick = null)
+        {
+            var (version, loader) = GetContentTargetSetup(GetContentTargetInstance());
+            ContentFilterOption Instance(string? value) => new(InstanceFilter, LocalizationManager.T("QT_FILTER_INSTANCE", "Instance ({value})", ("value", value ?? "-")));
+            FillFilter(ContentVersionComboBox, new[] { AnyFilter, Instance(version) }
+                .Concat(VersionService.Cached.Where(v => v.Type == "release" && v.Id != HorizonClient.DefaultGameVersion).Select(v => new ContentFilterOption(v.Id, v.Id))), pick);
+            FillFilter(ContentLoaderComboBox, new[]
+            {
+                AnyFilter, Instance(loader ?? "vanilla"),
+                new ContentFilterOption("fabric", "Fabric"), new ContentFilterOption("forge", "Forge"),
+                new ContentFilterOption("neoforge", "NeoForge"), new ContentFilterOption("quilt", "Quilt")
+            }, pick);
+            FillFilter(ContentKindComboBox, new[]
+            {
+                AnyFilter,
+                new ContentFilterOption("mod", LocalizationManager.GetString("QT_HORIZON_KIND_CONTENT", "Content & WASM")),
+                new ContentFilterOption("native-mod", LocalizationManager.GetString("QT_HORIZON_KIND_NATIVE", "Native"))
+            });
+            bool horizon = _contentSource == "horizon";
+            ContentVersionPanel.Visibility = horizon ? Visibility.Collapsed : Visibility.Visible;
+            ContentLoaderPanel.Visibility = !horizon && _contentType is "mod" or "modpack" ? Visibility.Visible : Visibility.Collapsed;
+            ContentKindPanel.Visibility = horizon && _contentType == "mod" ? Visibility.Visible : Visibility.Collapsed;
+            _ = FillContentCategoriesAsync();
+        }
+
+        private void ResetContentFilters() => FillContentFilters(_contentType == "modpack" ? "" : InstanceFilter);
+
+        private async Task FillContentCategoriesAsync()
+        {
+            var key = $"{_contentSource}/{_contentType}";
+            if (!_contentCategories.TryGetValue(key, out var categories))
+            {
+                FillFilter(ContentCategoryComboBox, new[] { AnyFilter }, "");
+                try
+                {
+                    if (_contentSource == "curseforge")
+                        categories = (await CurseForgeClient.GetCategoriesAsync(_contentType)).Select(c => new ContentFilterOption(c.Id, c.Name)).ToList();
+                    else
+                        categories = (_contentSource == "horizon"
+                            ? await HorizonClient.GetCategoriesAsync(_contentType)
+                            : await ModrinthClient.GetCategoriesAsync(_contentType)).Select(c => new ContentFilterOption(c, CategoryLabel(c))).ToList();
+                }
+                catch { return; }
+                _contentCategories[key] = categories;
+                if (key != $"{_contentSource}/{_contentType}") return;
+            }
+            FillFilter(ContentCategoryComboBox, new[] { AnyFilter }.Concat(categories));
+        }
+
+        private static string CategoryLabel(string name)
+        {
+            var text = name.Replace('-', ' ').Replace('_', ' ');
+            return text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
+        }
+
+        private async Task LoadContentVersionsAsync()
+        {
+            await VersionService.GetVersionsAsync();
+            FillContentFilters();
+        }
+
+        private string? ContentVersionFilter(string? targetVersion)
+        {
+            var value = FilterValue(ContentVersionComboBox);
+            return value == InstanceFilter ? targetVersion : value.Length > 0 ? value : null;
+        }
+
+        private string? ContentLoaderFilter(string? targetLoader)
+        {
+            if (_contentType is not ("mod" or "modpack")) return null;
+            var value = FilterValue(ContentLoaderComboBox);
+            return value == InstanceFilter ? targetLoader : value.Length > 0 ? value : null;
         }
 
         private void RefreshContentInstances()
@@ -124,6 +232,9 @@ namespace OrangLauncher
             ContentInstanceComboBox.SelectedIndex = matchIdx >= 0 ? matchIdx + 1 : 0;
             if (ContentSourceComboBox.Items.Count > 1 && ContentSourceComboBox.Items[1] is ComboBoxItem horizonMarketItem)
                 horizonMarketItem.Visibility = LauncherSettings.RustMinecraftEnabled ? Visibility.Visible : Visibility.Collapsed;
+            if (ContentSourceComboBox.Items.Count > 2 && ContentSourceComboBox.Items[2] is ComboBoxItem curseForgeItem)
+                curseForgeItem.Visibility = CurseForgeClient.CanDownload ? Visibility.Visible : Visibility.Collapsed;
+            if (_contentInitialized) FillContentFilters();
         }
 
         private MinecraftInstance? GetContentTargetInstance()
@@ -149,6 +260,7 @@ namespace OrangLauncher
             if ((sender as FrameworkElement)?.Tag is not string tag) return;
             _contentType = tag;
             _contentOffset = 0;
+            ResetContentFilters();
             _ = RunContentSearchAsync();
         }
 
@@ -168,6 +280,7 @@ namespace OrangLauncher
                 var inst = GetContentTargetInstance();
                 if (inst is { IsHorizon: true } && _contentSource != "horizon")
                     SetContentSource("horizon", false);
+                FillContentFilters();
             }
             _contentOffset = 0;
             _ = RunContentSearchAsync();
@@ -179,11 +292,12 @@ namespace OrangLauncher
                 _contentSource = src;
             if (!_contentInitialized || _suppressContentSearch) return;
             _contentOffset = 0;
+            FillContentFilters();
             _ = RunContentSearchAsync();
         }
         public void SetContentSource(string source, bool triggerSearch = true)
         {
-            _contentSource = string.Equals(source, "horizon", StringComparison.OrdinalIgnoreCase) ? "horizon" : "modrinth";
+            _contentSource = source.ToLowerInvariant() is "horizon" or "curseforge" ? source.ToLowerInvariant() : "modrinth";
             var prev = _suppressContentSearch;
             _suppressContentSearch = true;
             try
@@ -196,6 +310,7 @@ namespace OrangLauncher
                 }
             }
             finally { _suppressContentSearch = prev; }
+            if (_contentInitialized) FillContentFilters();
             if (triggerSearch && _contentInitialized && !_suppressContentSearch)
             {
                 _contentOffset = 0;
@@ -217,6 +332,7 @@ namespace OrangLauncher
 
         private async Task RunContentSearchAsync()
         {
+            var token = ++_contentSearchToken;
             _contentItems.Clear();
             var instance = GetContentTargetInstance();
             var sort = (ContentSortComboBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "relevance";
@@ -225,8 +341,10 @@ namespace OrangLauncher
                 try
                 {
                     ContentInfoText.Text = LocalizationManager.GetString("CONTENT_SEARCHING_HORIZON", "Searching Horizon Marketplace...");
-                    var (hits, total) = await HorizonClient.SearchAsync(ContentSearchBox.Text, _contentType, sort, _contentOffset, ContentPageSize);
+                    var (hits, total) = await HorizonClient.SearchAsync(ContentSearchBox.Text, _contentType, sort, _contentOffset, ContentPageSize,
+                        category: FilterValue(ContentCategoryComboBox), kind: _contentType == "mod" ? FilterValue(ContentKindComboBox) : "");
                     var ratings = await HorizonClient.GetRatingsAsync();
+                    if (token != _contentSearchToken) return;
                     _contentTotal = total;
                     foreach (var hit in hits)
                     {
@@ -254,24 +372,31 @@ namespace OrangLauncher
                         : LocalizationManager.T("CONTENT_RESULTS", "{count} results", ("count", total.ToString("N0"))) + $" (Horizon {HorizonClient.DefaultGameVersion})";
                 }
                 catch (Exception ex)
-                {ContentInfoText.Text = $"{LocalizationManager.GetString("CONTENT_SEARCH_FAILED", "Search failed:")} {ex.Message}";}
+                { if (token == _contentSearchToken) ContentInfoText.Text = $"{LocalizationManager.GetString("CONTENT_SEARCH_FAILED", "Search failed:")} {ex.Message}"; }
                 UpdateContentPaging();
                 return;
             }
             if (_contentType == "mod" && instance != null && IsVanillaInstance(instance))
             {
                 ContentInfoText.Text = LocalizationManager.GetString("CONTENT_VANILLA_BLOCKED", "This profile is vanilla - mods need Fabric/Forge/Quilt/NeoForge or the OptiFine loader.");
+                _contentTotal = 0;
                 UpdateContentPaging();
                 return;
             }
             try
             {
-                ContentInfoText.Text = LocalizationManager.GetString("CONTENT_SEARCHING", "Searching Modrinth...");
+                ContentInfoText.Text = _contentSource == "curseforge"
+                    ? LocalizationManager.GetString("CONTENT_SEARCHING_CURSEFORGE", "Searching CurseForge...")
+                    : LocalizationManager.GetString("CONTENT_SEARCHING", "Searching Modrinth...");
                 var (targetVersion, targetLoader) = GetContentTargetSetup(instance);
-                var mcVersion = _contentType == "modpack" ? null : targetVersion;
-                var loader = _contentType == "mod" ? targetLoader : null;
-                var result = await ModrinthClient.SearchAsync(ContentSearchBox.Text, _contentType,
-                    mcVersion, loader, sort, _contentOffset, ContentPageSize);
+                var mcVersion = ContentVersionFilter(targetVersion);
+                var loader = ContentLoaderFilter(targetLoader);
+                var category = FilterValue(ContentCategoryComboBox);
+                var source = _contentSource;
+                var result = source == "curseforge"
+                    ? await CurseForgeClient.SearchAsync(ContentSearchBox.Text, _contentType, mcVersion, loader, sort, _contentOffset, ContentPageSize, category)
+                    : await ModrinthClient.SearchAsync(ContentSearchBox.Text, _contentType, mcVersion, loader, sort, _contentOffset, ContentPageSize, category);
+                if (token != _contentSearchToken) return;
                 _contentTotal = result.TotalHits;
                 foreach (var hit in result.Hits)
                 {
@@ -281,9 +406,9 @@ namespace OrangLauncher
                         Author = string.IsNullOrEmpty(hit.Author) ? "" : LocalizationManager.T("CONTENT_BY", "by {author}", ("author", hit.Author)),
                         Description = hit.Description,
                         Meta = $"{LocalizationManager.T("CONTENT_DOWNLOADS", "{count} downloads", ("count", hit.Downloads.ToString("N0")))}  |  {string.Join(", ", hit.Categories.Take(4))}",
-                        Slug = string.IsNullOrEmpty(hit.Slug) ? hit.ProjectId : hit.Slug,
+                        Slug = source == "curseforge" || string.IsNullOrEmpty(hit.Slug) ? hit.ProjectId : hit.Slug,
                         ProjectType = _contentType,
-                        Source = "modrinth",
+                        Source = source,
                         IconUrl = hit.IconUrl,
                         DetailsLabel = LocalizationManager.GetString("CONTENT_DETAILS", "Details"),
                         InstallLabel = LocalizationManager.GetString("CONTENT_INSTALL", "Install")
@@ -297,6 +422,7 @@ namespace OrangLauncher
             }
             catch (Exception ex)
             {
+                if (token != _contentSearchToken) return;
                 ContentInfoText.Text = $"{LocalizationManager.GetString("CONTENT_SEARCH_FAILED", "Search failed:")} {ex.Message}";
             }
             UpdateContentPaging();
@@ -326,7 +452,8 @@ namespace OrangLauncher
         {
             ContentPrevButton.IsEnabled = _contentOffset > 0;
             ContentNextButton.IsEnabled = _contentOffset + ContentPageSize < _contentTotal;
-            ContentPageText.Text = $"{LocalizationManager.GetString("CONTENT_PAGE", "Page")} {_contentOffset / ContentPageSize + 1}";
+            ContentPageText.Text = LocalizationManager.T("QT_PAGE", "Page {page} / {pages}",
+                ("page", _contentOffset / ContentPageSize + 1), ("pages", Math.Max(1, (_contentTotal + ContentPageSize - 1) / ContentPageSize)));
         }
 
 
@@ -377,7 +504,7 @@ namespace OrangLauncher
             if (string.IsNullOrEmpty(hpack) || !File.Exists(hpack))
             {
                 vm.InstallLabel = LocalizationManager.GetString("CONTENT_NO_FILE", "No file");
-                ContentInfoText.Text = LocalizationManager.T("CONTENT_NO_MRPACK", "No .hpack file found for {title}.", ("title", vm.Title));
+                ContentInfoText.Text = LocalizationManager.T("CONTENT_NO_MRPACK", "No {ext} file found for {title}.", ("ext", ".hpack"), ("title", vm.Title));
                 return;
             }
             ContentInfoText.Text = LocalizationManager.T("CONTENT_INSTALLING_PACK", "Installing modpack {title}...", ("title", vm.Title));
@@ -391,21 +518,28 @@ namespace OrangLauncher
             ContentInfoText.Text = message;
         }
 
-        private async Task InstallModrinthModpackAsync(ContentItemVm vm)
+        private async Task InstallModpackAsync(ContentItemVm vm)
         {
             ContentInfoText.Text = LocalizationManager.T("CONTENT_DOWNLOADING_PACK", "Downloading modpack {title}...", ("title", vm.Title));
             var tempDir = Path.Combine(Path.GetTempPath(), "OrangLauncher", "modpacks");
-            var mrpack = await ModrinthClient.InstallAsync(vm.Slug, tempDir);
-            if (mrpack == null || !mrpack.EndsWith(".mrpack", StringComparison.OrdinalIgnoreCase))
+            var instance = GetContentTargetInstance();
+            var (targetVersion, targetLoader) = GetContentTargetSetup(instance);
+            var (version, loader) = (ContentVersionFilter(targetVersion), ContentLoaderFilter(targetLoader));
+            bool curseForge = vm.Source == "curseforge";
+            var pack = curseForge
+                ? await CurseForgeClient.InstallAsync(vm.Slug, tempDir, version, loader)
+                : await ModrinthClient.InstallAsync(vm.Slug, tempDir, version, loader);
+            var ext = curseForge ? ".zip" : ".mrpack";
+            if (pack == null || !pack.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
             {
                 vm.InstallLabel = LocalizationManager.GetString("CONTENT_NO_FILE", "No file");
-                ContentInfoText.Text = LocalizationManager.T("CONTENT_NO_MRPACK", "No .mrpack file found for {title}.", ("title", vm.Title));
+                ContentInfoText.Text = LocalizationManager.T("CONTENT_NO_MRPACK", "No {ext} file found for {title}.", ("ext", ext), ("title", vm.Title));
                 return;
             }
             ContentInfoText.Text = LocalizationManager.T("CONTENT_INSTALLING_PACK", "Installing modpack {title}...", ("title", vm.Title));
             var importer = new ModpackImporter();
             importer.Log += AppendLog;
-            var (success, message, _) = await Task.Run(() => importer.ImportMrPackAsync(mrpack));
+            var (success, message, _) = await Task.Run(() => curseForge ? importer.ImportCurseForgeAsync(pack) : importer.ImportMrPackAsync(pack));
             vm.InstallLabel = success
                 ? LocalizationManager.GetString("CONTENT_INSTALLED", "Installed")
                 : LocalizationManager.GetString("CONTENT_FAILED", "Failed");
@@ -444,7 +578,7 @@ namespace OrangLauncher
                     }
                     return;
                 }
-                if (vm.ProjectType == "modpack") { await InstallModrinthModpackAsync(vm); return; }
+                if (vm.ProjectType == "modpack") { await InstallModpackAsync(vm); return; }
                 if (vm.ProjectType == "mod" && instance != null && IsVanillaInstance(instance))
                 {
                     ContentInfoText.Text = LocalizationManager.GetString("CONTENT_VANILLA_BLOCKED", "Vanilla profiles cannot use mods.");
@@ -460,8 +594,11 @@ namespace OrangLauncher
                     _ => Path.Combine(baseDir, "datapacks")
                 };
                 var (targetVersion, targetLoader) = GetContentTargetSetup(instance);
-                var loader = vm.ProjectType == "mod" ? targetLoader : null;
-                var installed = await ModrinthClient.InstallAsync(vm.Slug, destDir, targetVersion, loader);
+                targetVersion = ContentVersionFilter(targetVersion);
+                var loader = vm.ProjectType == "mod" ? ContentLoaderFilter(targetLoader) : null;
+                var installed = vm.Source == "curseforge"
+                    ? await CurseForgeClient.InstallAsync(vm.Slug, destDir, targetVersion, loader)
+                    : await ModrinthClient.InstallAsync(vm.Slug, destDir, targetVersion, loader);
                 vm.InstallLabel = installed != null ? LocalizationManager.GetString("CONTENT_INSTALLED", "Installed") : LocalizationManager.GetString("CONTENT_NO_FILE", "No file");
                 ContentInfoText.Text = installed != null
                     ? LocalizationManager.T("CONTENT_INSTALLED_TO", "Installed {file} to {dir}", ("file", Path.GetFileName(installed)), ("dir", destDir))
