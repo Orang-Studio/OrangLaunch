@@ -55,4 +55,12 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
+  <!-- debug symbols and other cpu copies only make the download bigger -->
+  <Target Name="DropUnusedSkiaFiles" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <SkiaFile Include="@(ResolvedFileToPublish)" Condition="'%(Filename)' == 'libSkiaSharp'" />
+      <ResolvedFileToPublish Remove="@(SkiaFile)" Condition="'%(Extension)' != '.dll'" />
+      <ResolvedFileToPublish Remove="@(SkiaFile)" Condition="'$(TargetFramework)' == 'net48' And !$([System.String]::Copy('%(RelativePath)').StartsWith('x86'))" />
+    </ItemGroup>
+  </Target>
 </Project>
