@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text.Json;
 namespace OrangLauncher.Backend
 {
@@ -19,6 +18,7 @@ namespace OrangLauncher.Backend
     public class MinecraftLauncher
     {
         private const string ManifestUrl = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+        private const int MaxRam32Bit = 1024;
         private const string ResourcesUrl = "https://resources.download.minecraft.net/";
         private const string LibrariesUrl = "https://libraries.minecraft.net/";
         private static readonly HttpClient Http = new()
@@ -32,6 +32,18 @@ namespace OrangLauncher.Backend
             _path.CreateDirectories();
         }
         public MinecraftLauncher() : this(new MinecraftPath()) { }
+        public string LwjglVersion { get; set; } = "";
+        public string LwjglFolder { get; set; } = "";
+        private async Task<VersionMeta> MergeAsync(VersionMeta meta)
+        {
+            meta = await MergeInheritanceAsync(meta);
+            if (meta.Libraries == null || meta.Libraries.Any(LwjglVersions.IsLwjgl2)) return meta;
+            if (Directory.Exists(LwjglFolder))
+                meta.Libraries = meta.Libraries.Where(lib => !LwjglVersions.IsLwjgl(lib)).ToList();
+            else if (LwjglVersion.Length > 0)
+                meta.Libraries = [.. meta.Libraries.Where(lib => !LwjglVersions.IsLwjgl(lib)), .. await LwjglVersions.LibrariesAsync(LwjglVersion, _path.Libraries)];
+            return meta;
+        }
         public async Task<List<VersionManifestEntry>> GetAllVersionsAsync()
         {
             var json = await Http.GetStringAsync(ManifestUrl);
@@ -53,37 +65,29 @@ namespace OrangLauncher.Backend
                 fileProgress?.Report(new InstallerProgressChangedEventArgs { Name = $"Installing base version {meta.InheritsFrom}..." });
                 await InstallAsync(meta.InheritsFrom, fileProgress, byteProgress, ct);
             }
-            meta = await MergeInheritanceAsync(meta);
+            meta = await MergeAsync(meta);
             int totalTasks = 1 + (meta.Libraries?.Count ?? 0) + 1;
             int done = 0;
             if (meta.Downloads?.Client != null)
             {
-                var jarPath = _path.GetVersionJarPath(versionId);
+                var jarPath = _path.GetVersionJarPath(GetJarVersionId(meta, versionId));
                 Directory.CreateDirectory(Path.GetDirectoryName(jarPath)!);
                 fileProgress?.Report(new InstallerProgressChangedEventArgs
                 { Name = $"Downloading {versionId}.jar", ProgressedTasks = done, TotalTasks = totalTasks });
-                await DownloadIfMissingAsync(jarPath, meta.Downloads.Client.Url, meta.Downloads.Client.Sha1, ct);
+                await Downloader.IfMissingAsync(jarPath, meta.Downloads.Client.Url, meta.Downloads.Client.Sha1, meta.Downloads.Client.Size, ct);
                 done++;
             }
             if (meta.Libraries != null)
             {
-                foreach (var lib in meta.Libraries)
+                int before = done;
+                await RunParallelAsync(meta.Libraries.Where(IsLibraryAllowed), 16, async lib =>
                 {
-                    ct.ThrowIfCancellationRequested();
-                    if (!IsLibraryAllowed(lib))
-                    {
-                        done++;
-                        continue;
-                    }
-                    fileProgress?.Report(new InstallerProgressChangedEventArgs
-                    { Name = $"Library: {lib.Name}", ProgressedTasks = done, TotalTasks = totalTasks });
                     await DownloadLibraryAsync(lib, ct);
-                    if (lib.Natives != null)
-                    {
-                        await DownloadNativesAsync(lib, versionId, ct);
-                    }
-                    done++;
-                }
+                    await DownloadNativesAsync(lib, ct);
+                    fileProgress?.Report(new InstallerProgressChangedEventArgs
+                    { Name = $"Library: {lib.Name}", ProgressedTasks = Interlocked.Increment(ref done), TotalTasks = totalTasks });
+                }, ct);
+                done = before + meta.Libraries.Count;
             }
             if (meta.AssetIndex != null)
             {
@@ -98,7 +102,7 @@ namespace OrangLauncher.Backend
                 Directory.CreateDirectory(logDir);
                 var logFile = Path.Combine(logDir, logCfg.File.Id ?? "client.xml");
                 if (logCfg.File.Url != null)
-                    await DownloadIfMissingAsync(logFile, logCfg.File.Url, logCfg.File.Sha1, ct);
+                    await Downloader.IfMissingAsync(logFile, logCfg.File.Url, logCfg.File.Sha1, logCfg.File.Size, ct);
             }
             fileProgress?.Report(new InstallerProgressChangedEventArgs
             { Name = "Done", ProgressedTasks = totalTasks, TotalTasks = totalTasks });
@@ -108,17 +112,17 @@ namespace OrangLauncher.Backend
             var meta = await GetVersionMetaAsync(versionId);
             if (meta == null)
                 throw new Exception($"Version meta not found for {versionId}");
-            meta = await MergeInheritanceAsync(meta);
+            meta = await MergeAsync(meta);
             string effectiveGameDir = options.GameDirectory ?? _path.BasePath;
             Directory.CreateDirectory(effectiveGameDir);
             string javaPath = options.JavaPath ?? FindJava(meta.JavaVersion?.MajorVersion ?? 17);
             var effectiveOptions = options;
-            if (Is32BitJava(javaPath) && options.MaximumRamMb > 512)
+            if (Is32BitJava(javaPath) && options.MaximumRamMb > MaxRam32Bit)
             {
                 effectiveOptions = new MLaunchOption
                 {
                     Session = options.Session,
-                    MaximumRamMb = 512,
+                    MaximumRamMb = MaxRam32Bit,
                     MinimumRamMb = Math.Min(256, options.MinimumRamMb),
                     JavaPath = options.JavaPath,
                     GameDirectory = options.GameDirectory,
@@ -135,7 +139,7 @@ namespace OrangLauncher.Backend
                     ExtraJvmArguments = options.ExtraJvmArguments,
                     ExtraGameArguments = options.ExtraGameArguments
                 };
-                Debug.WriteLine($"[Launch] 32-bit JVM detected, capping RAM to 512MB");
+                Debug.WriteLine($"[Launch] 32-bit JVM detected, capping RAM to {MaxRam32Bit}MB");
             }
             string classpath = BuildClasspath(meta, versionId, effectiveOptions);
             string nativesDir = ExtractNatives(meta, versionId);
@@ -155,7 +159,7 @@ namespace OrangLauncher.Backend
             foreach (var a in gameArgs) psi.ArgumentList.Add(a);
             return new Process { StartInfo = psi };
         }
-        private static bool Is32BitJava(string javaPath)
+        public static bool Is32BitJava(string javaPath)
         {
             try
             {
@@ -232,100 +236,83 @@ namespace OrangLauncher.Backend
             }
             else if (meta.Arguments != null && parent.Arguments != null)
             {
-                if (parent.Arguments.Jvm != null)
-                {
-                    var mergedJvm = new List<object>();
-                    if (meta.Arguments.Jvm != null) mergedJvm.AddRange(meta.Arguments.Jvm);
-                    mergedJvm.AddRange(parent.Arguments.Jvm);
-                    meta.Arguments.Jvm = mergedJvm;
-                }
-                if ((meta.Arguments.Game == null || meta.Arguments.Game.Count == 0) && parent.Arguments.Game != null)
-                {
-                    meta.Arguments.Game = parent.Arguments.Game;
-                }
-                else if (meta.Arguments.Game != null && meta.Arguments.Game.Count > 0 && parent.Arguments.Game != null)
-                {
-                    var mergedGame = new List<object>();
-                    mergedGame.AddRange(meta.Arguments.Game);
-                    mergedGame.AddRange(parent.Arguments.Game);
-                    meta.Arguments.Game = mergedGame;
-                }
+                meta.Arguments.Jvm = [.. parent.Arguments.Jvm ?? [], .. meta.Arguments.Jvm ?? []];
+                meta.Arguments.Game = [.. parent.Arguments.Game ?? [], .. meta.Arguments.Game ?? []];
             }
             if (meta.Logging == null)
                 meta.Logging = parent.Logging;
-            var merged = new List<VersionLibrary>();
-            if (meta.Libraries != null) merged.AddRange(meta.Libraries);
-            if (parent.Libraries != null) merged.AddRange(parent.Libraries);
-            meta.Libraries = merged;
+            meta.Libraries = VersionRules.MergeLibraries(meta.Libraries, parent.Libraries);
             if (string.IsNullOrEmpty(meta.Jar))
                 meta.Jar = !string.IsNullOrEmpty(parent.Jar) ? parent.Jar : meta.InheritsFrom;
             meta.InheritsFrom = null;
             return meta;
         }
+        public Task InstallLibrariesAsync(IEnumerable<VersionLibrary> libraries, CancellationToken ct = default)
+            => RunParallelAsync(libraries.Where(IsLibraryAllowed), 16, lib => DownloadLibraryAsync(lib, ct), ct);
+        private static readonly string[] LibraryMirrors =
+        [
+            LibrariesUrl.TrimEnd('/'),
+            "https://maven.fabricmc.net",
+            "https://maven.quiltmc.org/repository/release",
+            "https://maven.minecraftforge.net",
+            "https://maven.neoforged.net/releases",
+        ];
         private async Task DownloadLibraryAsync(VersionLibrary lib, CancellationToken ct)
         {
-            if (lib.Downloads?.Artifact != null)
-            {
-                var artifact = lib.Downloads.Artifact;
-                if (!string.IsNullOrEmpty(artifact.Path) && !string.IsNullOrEmpty(artifact.Url))
-                {
-                    var destPath = Path.Combine(_path.Libraries, artifact.Path.Replace('/', Path.DirectorySeparatorChar));
-                    await DownloadIfMissingAsync(destPath, artifact.Url, artifact.Sha1, ct);
-                }
-            }
-            else if (!string.IsNullOrEmpty(lib.Name))
-            {
-                var parts = lib.Name.Split(':');
-                if (parts.Length >= 3)
-                {
-                    var group = parts[0].Replace('.', '/');
-                    var artifact = parts[1];
-                    var version = parts[2];
-                    var classifier = parts.Length > 3 ? $"-{parts[3]}" : "";
-                    var fileName = $"{artifact}-{version}{classifier}.jar";
-                    var path = $"{group}/{artifact}/{version}/{fileName}";
-                    var destPath = Path.Combine(_path.Libraries, path.Replace('/', Path.DirectorySeparatorChar));
-                    if (!File.Exists(destPath))
-                    {
-                        string? baseUrl = lib.Url?.TrimEnd('/');
-                        var urls = new List<string>();
-                        if (!string.IsNullOrEmpty(baseUrl))
-                            urls.Add($"{baseUrl}/{path}");
-                        urls.Add($"{LibrariesUrl}{path}");
-                        urls.Add($"https://maven.fabricmc.net/{path}");
-                        urls.Add($"https://maven.quiltmc.org/repository/release/{path}");
-                        urls.Add($"https://maven.minecraftforge.net/{path}");
-                        urls.Add($"https://maven.neoforged.net/releases/{path}");
-                        bool downloaded = false;
-                        foreach (var url in urls)
-                        {
-                            try
-                            {
-                                await DownloadIfMissingAsync(destPath, url, null, ct);
-                                downloaded = true;
-                                break;
-                            }
-                            catch {}
-                        }
-                        if (!downloaded)
-                        {
-                            Debug.WriteLine($"[WARN] Could not download library: {lib.Name}");
-                        }
-                    }
-                }
-            }
+            var artifact = lib.Downloads?.Artifact;
+            if (artifact != null && !string.IsNullOrEmpty(artifact.Path) && !string.IsNullOrEmpty(artifact.Url))
+                await Downloader.IfMissingAsync(Downloader.Inside(_path.Libraries, artifact.Path), artifact.Url, artifact.Sha1, artifact.Size, ct);
+            else if (artifact == null && lib.Natives is not { Count: > 0 })
+                await DownloadFromMavenAsync(lib.Name, lib.Url, null, ct);
         }
-        private async Task DownloadNativesAsync(VersionLibrary lib, string versionId, CancellationToken ct)
+        private async Task DownloadFromMavenAsync(string name, string? baseUrl, string? sha1, CancellationToken ct)
         {
-            if (lib.Natives == null || lib.Downloads?.Classifiers == null) return;
-            string osKey = GetOsNativeKey();
-            if (!lib.Natives.TryGetValue(osKey, out var classifierKey)) return;
-            classifierKey = classifierKey.Replace("${arch}",
-                RuntimeInformation.OSArchitecture == Architecture.X64 ? "64" : "32");
-            if (!lib.Downloads.Classifiers.TryGetValue(classifierKey, out var artifact)) return;
-            if (string.IsNullOrEmpty(artifact.Path) || string.IsNullOrEmpty(artifact.Url)) return;
-            var destPath = Path.Combine(_path.Libraries, artifact.Path.Replace('/', Path.DirectorySeparatorChar));
-            await DownloadIfMissingAsync(destPath, artifact.Url, artifact.Sha1, ct);
+            if (name.Split(':').Length < 3) return;
+            var path = VersionRules.MavenPath(name);
+            var dest = Downloader.Inside(_path.Libraries, path);
+            if (Downloader.IsValid(dest, sha1)) return;
+            var bases = string.IsNullOrEmpty(baseUrl) ? LibraryMirrors : LibraryMirrors.Prepend(baseUrl!.TrimEnd('/'));
+            foreach (var mirror in bases.Distinct())
+            {
+                try
+                {
+                    await Downloader.GetAsync($"{mirror}/{path}", dest, sha1, ct: ct);
+                    return;
+                }
+                catch (Exception) when (!ct.IsCancellationRequested) { }
+            }
+            Debug.WriteLine($"[WARN] Could not download library: {name}");
+        }
+        private static string? NativeClassifier(VersionLibrary lib)
+        {
+            if (lib.Natives == null || !lib.Natives.TryGetValue("windows", out var classifier)) return null;
+            return classifier.Replace("${arch}", RuntimeInformation.OSArchitecture == Architecture.X86 ? "32" : "64");
+        }
+        private string? NativeJarPath(VersionLibrary lib)
+        {
+            if (NativeClassifier(lib) is not { } classifier) return null;
+            if (lib.Downloads?.Classifiers != null && lib.Downloads.Classifiers.TryGetValue(classifier, out var artifact) && !string.IsNullOrEmpty(artifact.Path))
+                return Downloader.Inside(_path.Libraries, artifact.Path!);
+            return ResolveLibraryPath($"{lib.Name}:{classifier}");
+        }
+        private async Task DownloadNativesAsync(VersionLibrary lib, CancellationToken ct)
+        {
+            if (NativeClassifier(lib) is not { } classifier) return;
+            if (lib.Downloads?.Classifiers != null && lib.Downloads.Classifiers.TryGetValue(classifier, out var artifact) &&
+                !string.IsNullOrEmpty(artifact.Path) && !string.IsNullOrEmpty(artifact.Url))
+                await Downloader.IfMissingAsync(Downloader.Inside(_path.Libraries, artifact.Path!), artifact.Url!, artifact.Sha1, artifact.Size, ct);
+            else if (lib.Downloads == null)
+                await DownloadFromMavenAsync($"{lib.Name}:{classifier}", lib.Url, null, ct);
+        }
+        private static async Task RunParallelAsync<T>(IEnumerable<T> items, int limit, Func<T, Task> work, CancellationToken ct)
+        {
+            using var slots = new SemaphoreSlim(limit);
+            await Task.WhenAll(items.Select(item => Task.Run(async () =>
+            {
+                await slots.WaitAsync(ct);
+                try { await work(item); }
+                finally { slots.Release(); }
+            }, ct)).ToList());
         }
         private string ResolveGameAssets(VersionMeta meta, string gameDir)
         {
@@ -380,51 +367,27 @@ namespace OrangLauncher.Backend
         private async Task DownloadAssetsAsync(AssetIndexInfo indexInfo, CancellationToken ct)
         {
             var indexPath = Path.Combine(_path.AssetsIndexes, $"{indexInfo.Id}.json");
-            await DownloadIfMissingAsync(indexPath, indexInfo.Url, indexInfo.Sha1, ct);
+            await Downloader.IfMissingAsync(indexPath, indexInfo.Url, indexInfo.Sha1, indexInfo.Size, ct);
             var indexJson = await File.ReadAllTextAsync(indexPath, ct);
             var assetIndex = JsonSerializer.Deserialize<AssetIndex>(indexJson);
             if (assetIndex?.Objects == null) return;
-            var semaphore = new SemaphoreSlim(10);
-            var tasks = new List<Task>();
-            foreach (var (_, obj) in assetIndex.Objects)
+            var objects = assetIndex.Objects.Values.Where(o => o.Hash.Length > 2).GroupBy(o => o.Hash).Select(g => g.First());
+            await RunParallelAsync(objects, 32, async obj =>
             {
-                ct.ThrowIfCancellationRequested();
-                var hash = obj.Hash;
-                var prefix = hash[..2];
-                var destPath = Path.Combine(_path.AssetsObjects, prefix, hash);
-                var url = $"{ResourcesUrl}{prefix}/{hash}";
-                tasks.Add(Task.Run(async () =>
-                {
-                    await semaphore.WaitAsync(ct);
-                    try
-                    {
-                        await DownloadIfMissingAsync(destPath, url, hash, ct);
-                    }
-                    finally
-                    {
-                        semaphore.Release();
-                    }
-                }, ct));
-            }
-            await Task.WhenAll(tasks);
+                var name = $"{obj.Hash[..2]}/{obj.Hash}";
+                var dest = Downloader.Inside(_path.AssetsObjects, name);
+                if (!Downloader.IsValid(dest, null, obj.Size))
+                    await Downloader.GetAsync(ResourcesUrl + name, dest, obj.Hash, ct: ct);
+            }, ct);
         }
         private string ExtractNatives(VersionMeta meta, string versionId)
         {
-            var nativesDir = _path.GetNativesDir(versionId);
+            var nativesDir = _path.GetNativesDir(versionId) + (LwjglVersion.Length > 0 ? $"-lwjgl-{LwjglVersion}" : "");
             Directory.CreateDirectory(nativesDir);
             if (meta.Libraries == null) return nativesDir;
-            string osKey = GetOsNativeKey();
             foreach (var lib in meta.Libraries)
             {
-                if (!IsLibraryAllowed(lib)) continue;
-                if (lib.Natives == null || lib.Downloads?.Classifiers == null) continue;
-                if (!lib.Natives.TryGetValue(osKey, out var classifierKey)) continue;
-                classifierKey = classifierKey.Replace("${arch}",
-                    RuntimeInformation.OSArchitecture == Architecture.X64 ? "64" : "32");
-                if (!lib.Downloads.Classifiers.TryGetValue(classifierKey, out var artifact)) continue;
-                if (string.IsNullOrEmpty(artifact.Path)) continue;
-                var jarPath = Path.Combine(_path.Libraries, artifact.Path.Replace('/', Path.DirectorySeparatorChar));
-                if (!File.Exists(jarPath)) continue;
+                if (!IsLibraryAllowed(lib) || NativeJarPath(lib) is not { } jarPath || !File.Exists(jarPath)) continue;
                 try
                 {
                     using var zip = System.IO.Compression.ZipFile.OpenRead(jarPath);
@@ -432,8 +395,9 @@ namespace OrangLauncher.Backend
                     {
                         if (entry.FullName.StartsWith("META-INF")) continue;
                         if (string.IsNullOrEmpty(entry.Name)) continue;
+                        if (lib.Extract?.Exclude?.Any(x => entry.FullName.StartsWith(x, StringComparison.Ordinal)) == true) continue;
                         var dest = Path.Combine(nativesDir, entry.Name);
-                        if (!File.Exists(dest))
+                        if (!File.Exists(dest) || new FileInfo(dest).Length != entry.Length)
                         {
                             entry.ExtractToFile(dest, true);
                         }
@@ -492,6 +456,7 @@ namespace OrangLauncher.Backend
                     }
                 }
             }
+            if (Directory.Exists(LwjglFolder)) entries.AddRange(Directory.GetFiles(LwjglFolder, "*.jar"));
             // must agree with GetJarVersionId
             var clientJar = _path.GetVersionJarPath(GetJarVersionId(meta, versionId));
             if (File.Exists(clientJar) && !entries.Contains(clientJar))
@@ -499,16 +464,7 @@ namespace OrangLauncher.Backend
             return string.Join(separator, entries);
         }
         private string? ResolveLibraryPath(string mavenName)
-        {
-            var parts = mavenName.Split(':');
-            if (parts.Length < 3) return null;
-            var group = parts[0].Replace('.', Path.DirectorySeparatorChar);
-            var artifact = parts[1];
-            var version = parts[2];
-            var classifier = parts.Length > 3 ? $"-{parts[3]}" : "";
-            var fileName = $"{artifact}-{version}{classifier}.jar";
-            return Path.Combine(_path.Libraries, group, artifact, version, fileName);
-        }
+            => mavenName.Split(':').Length < 3 ? null : Downloader.Inside(_path.Libraries, VersionRules.MavenPath(mavenName));
         private List<string> BuildGameArguments(VersionMeta meta, string versionId, MLaunchOption options, string nativesDir, string effectiveGameDir)
         {
             var args = new List<string>();
@@ -554,22 +510,8 @@ namespace OrangLauncher.Backend
             };
             if (meta.Arguments?.Game != null)
             {
-                foreach (var arg in meta.Arguments.Game)
-                {
-                    if (arg is JsonElement elem)
-                    {
-                        if (elem.ValueKind == JsonValueKind.String)
-                        {
-                            args.Add(ReplaceTemplates(elem.GetString()!, replacements));
-                        }
-                        else if (elem.ValueKind == JsonValueKind.Object)
-                        {
-                            if (EvaluateRuleArg(elem, out var conditionalGameValues, activeFeatures))
-                                foreach (var val in conditionalGameValues)
-                                    args.Add(ReplaceTemplates(val, replacements));
-                        }
-                    }
-                }
+                foreach (var value in VersionRules.Expand(meta.Arguments.Game, activeFeatures))
+                    args.Add(ReplaceTemplates(value, replacements));
             }
             else if (!string.IsNullOrEmpty(meta.MinecraftArguments))
             {
@@ -623,25 +565,14 @@ namespace OrangLauncher.Backend
                 {"${classpath}", classpath},
                 {"${classpath_separator}", Path.PathSeparator.ToString()},
                 {"${library_directory}", _path.Libraries},
+                {"${primary_jar}", _path.GetVersionJarPath(GetJarVersionId(meta, versionId))},
                 {"${version_name}", GetJarVersionId(meta, versionId)},
             };
-            if (meta.Arguments?.Jvm != null)
+            if (meta.Arguments?.Jvm is { Count: > 0 })
             {
-                foreach (var arg in meta.Arguments.Jvm)
-                {
-                    if (arg is JsonElement elem)
-                    {
-                        if (elem.ValueKind == JsonValueKind.String)
-                        {
-                            args.Add(ReplaceTemplates(elem.GetString()!, replacements));
-                        }
-                        else if (elem.ValueKind == JsonValueKind.Object)
-                        {
-                            if (EvaluateRuleArg(elem, out var values))
-                            {
-                                foreach (var val in values)
-                                    args.Add(ReplaceTemplates(val, replacements));
-            }   }   }   }   }
+                foreach (var value in VersionRules.Expand(meta.Arguments.Jvm))
+                    args.Add(ReplaceTemplates(value, replacements));
+            }
             else
             {
                 args.Add($"-Djava.library.path={nativesDir}");
@@ -660,100 +591,6 @@ namespace OrangLauncher.Backend
                 }
             }
             return args;
-        }
-        private bool EvaluateRuleArg(JsonElement elem, out List<string> values,
-            Dictionary<string, bool>? activeFeatures = null)
-        {
-            values = new List<string>();
-            try
-            {
-                if (!elem.TryGetProperty("rules", out var rules))
-                {
-                    if (elem.TryGetProperty("value", out var noRuleVal))
-                    {
-                        if (noRuleVal.ValueKind == JsonValueKind.String)
-                            values.Add(noRuleVal.GetString()!);
-                        else if (noRuleVal.ValueKind == JsonValueKind.Array)
-                            foreach (var v in noRuleVal.EnumerateArray())
-                                if (v.ValueKind == JsonValueKind.String)
-                                    values.Add(v.GetString()!);
-                    }
-                    return values.Count > 0;
-                }
-                bool allowed = false;
-                foreach (var rule in rules.EnumerateArray())
-                {
-                    var action = rule.GetProperty("action").GetString();
-                    bool matches = true;
-                    if (rule.TryGetProperty("os", out var os))
-                    {
-                        if (os.TryGetProperty("name", out var osName))
-                        {
-                            var currentOs = GetCurrentOs();
-                            matches = osName.GetString() == currentOs;
-                        }
-                        if (matches && os.TryGetProperty("arch", out var arch))
-                        {
-                            var currentArch = RuntimeInformation.OSArchitecture == Architecture.X86 ? "x86" : RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant();
-                            matches = arch.GetString() == currentArch;
-                        }
-                    }
-                    if (matches && rule.TryGetProperty("features", out var features) && activeFeatures != null)
-                    {
-                        foreach (var feature in features.EnumerateObject())
-                        {
-                            var featureName = feature.Name;
-                            var requiredValue = feature.Value.GetBoolean();
-                            if (activeFeatures.TryGetValue(featureName, out var actualValue))
-                            {
-                                if (actualValue != requiredValue)
-                                {
-                                    matches = false;
-                                    break;
-                                }
-                            }
-                            else
-                            {
-                                if (requiredValue)
-                                {
-                                    matches = false;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    if (action == "allow")
-                    {
-                        if (rule.TryGetProperty("os", out _) || rule.TryGetProperty("features", out _))
-                        {
-                            if (matches)
-                                allowed = true;
-                        }
-                        else
-                        { allowed = true; }
-                    }
-                    else if (action == "disallow")
-                    {
-                        if (matches)
-                            allowed = false;
-                    }
-                }
-                if (!allowed) return false;
-                if (elem.TryGetProperty("value", out var value))
-                {
-                    if (value.ValueKind == JsonValueKind.String)
-                        values.Add(value.GetString()!);
-                    else if (value.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var v in value.EnumerateArray())
-                            if (v.ValueKind == JsonValueKind.String)
-                                values.Add(v.GetString()!);
-                    }
-                }
-                return values.Count > 0;
-            }
-            catch
-            { return false; }
         }
         public static string FindJava(int majorVersion = 17)
         {
@@ -855,48 +692,7 @@ namespace OrangLauncher.Backend
             return "javaw.exe";
         }
         private static bool IsLibraryAllowed(VersionLibrary lib)
-        {
-            if (lib.Rules == null || lib.Rules.Count == 0)
-                return true;
-            bool allowed = false;
-            var currentOs = GetCurrentOs();
-            foreach (var rule in lib.Rules)
-            {
-                bool matches = true;
-                if (rule.Os != null)
-                {
-                    if (rule.Os.Name != null)
-                        matches = rule.Os.Name == currentOs;
-                }
-                if (rule.Action == "allow")
-                {
-                    if (rule.Os == null)
-                        allowed = true;
-                    else if (matches)
-                        allowed = true;
-                }
-                else if (rule.Action == "disallow")
-                {
-                    if (matches)
-                        allowed = false;
-                }
-            }
-            return allowed;
-        }
-        private static string GetCurrentOs()
-        {
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return "windows";
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) return "linux";
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) return "osx";
-            return "windows";
-        }
-        private static string GetOsNativeKey()
-        {
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return "windows";
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) return "linux";
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) return "osx";
-            return "windows";
-        }
+            => lib.Rules is not { ValueKind: JsonValueKind.Array } rules || rules.GetArrayLength() == 0 || VersionRules.Allows(rules);
         private static string ReplaceTemplates(string template, Dictionary<string, string> replacements)
         {
             foreach (var (key, value) in replacements)
@@ -910,27 +706,5 @@ namespace OrangLauncher.Backend
             static string Q(string a) => a.Length == 0 ? "\"\"" : (a.Contains(' ') || a.Contains('"') ? "\"" + a.Replace("\"", "\\\"") + "\"" : a);
             return string.Join(" ", new[] { psi.FileName }.Concat(psi.ArgumentList).Select(Q));
         }
-        private static async Task DownloadIfMissingAsync(string destPath, string url, string? expectedSha1, CancellationToken ct)
-        {
-            if (File.Exists(destPath))
-            {
-                if (string.IsNullOrEmpty(expectedSha1))
-                    return;
-                var localSha1 = ComputeSha1(destPath);
-                if (localSha1.Equals(expectedSha1, StringComparison.OrdinalIgnoreCase))
-                    return;
-            }
-            Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-            using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-            response.EnsureSuccessStatusCode();
-            await using var stream = await response.Content.ReadAsStreamAsync(ct);
-            await using var fileStream = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None);
-            await stream.CopyToAsync(fileStream, ct);
-        }
-        private static string ComputeSha1(string filePath)
-        {
-            using var sha1 = SHA1.Create();
-            using var stream = File.OpenRead(filePath);
-            var hash = sha1.ComputeHash(stream);
-            return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
-}   }   }
+    }
+}

@@ -1,4 +1,5 @@
-﻿using System.Text.Json.Serialization;
+﻿using System.Text.Json;
+using System.Text.Json.Serialization;
 namespace OrangLauncher.Backend
 {
     public class VersionManifest
@@ -73,11 +74,13 @@ namespace OrangLauncher.Backend
         [JsonPropertyName("downloads")]
         public LibraryDownloads? Downloads { get; set; }
         [JsonPropertyName("rules")]
-        public List<LibraryRule>? Rules { get; set; }
+        public JsonElement? Rules { get; set; }
         [JsonPropertyName("natives")]
         public Dictionary<string, string>? Natives { get; set; }
         [JsonPropertyName("url")]
         public string? Url { get; set; }
+        [JsonPropertyName("extract")]
+        public LibraryExtract? Extract { get; set; }
     }
     public class LibraryDownloads
     {
@@ -97,19 +100,10 @@ namespace OrangLauncher.Backend
         [JsonPropertyName("size")]
         public long Size { get; set; }
     }
-    public class LibraryRule
+    public class LibraryExtract
     {
-        [JsonPropertyName("action")]
-        public string Action { get; set; } = "allow";
-        [JsonPropertyName("os")]
-        public LibraryRuleOs? Os { get; set; }
-    }
-    public class LibraryRuleOs
-    {
-        [JsonPropertyName("name")]
-        public string? Name { get; set; }
-        [JsonPropertyName("arch")]
-        public string? Arch { get; set; }
+        [JsonPropertyName("exclude")]
+        public List<string>? Exclude { get; set; }
     }
     public class VersionDownloads
     {
