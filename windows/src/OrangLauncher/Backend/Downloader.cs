@@ -56,8 +56,18 @@ namespace OrangLauncher.Backend
                 return HashFile(path, hash.Length).Equals(hash, StringComparison.OrdinalIgnoreCase);
             return size > 0 ? info.Length == size : info.Length > 0;
         }
-        public static Task IfMissingAsync(string dest, string url, string? hash = null, long size = 0, CancellationToken ct = default)
-            => IsValid(dest, hash, size) ? Task.CompletedTask : GetAsync(url, dest, hash, size, null, ct);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> Busy = new(StringComparer.OrdinalIgnoreCase);
+        // Forge lists some libraries twice and windows cant replace a file that is being read
+        public static async Task IfMissingAsync(string dest, string url, string? hash = null, long size = 0, CancellationToken ct = default)
+        {
+            var gate = Busy.GetOrAdd(Path.GetFullPath(dest), _ => new SemaphoreSlim(1));
+            await gate.WaitAsync(ct);
+            try
+            {
+                if (!IsValid(dest, hash, size)) await GetAsync(url, dest, hash, size, null, ct);
+            }
+            finally { gate.Release(); }
+        }
         public static async Task GetAsync(string url, string dest, string? hash = null, long size = 0, Action<long, long>? progress = null, CancellationToken ct = default)
         {
             url = FixUrl(url);

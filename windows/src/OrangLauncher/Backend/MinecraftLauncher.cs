@@ -268,13 +268,12 @@ namespace OrangLauncher.Backend
             if (name.Split(':').Length < 3) return;
             var path = VersionRules.MavenPath(name);
             var dest = Downloader.Inside(_path.Libraries, path);
-            if (Downloader.IsValid(dest, sha1)) return;
             var bases = string.IsNullOrEmpty(baseUrl) ? LibraryMirrors : LibraryMirrors.Prepend(baseUrl!.TrimEnd('/'));
             foreach (var mirror in bases.Distinct())
             {
                 try
                 {
-                    await Downloader.GetAsync($"{mirror}/{path}", dest, sha1, ct: ct);
+                    await Downloader.IfMissingAsync(dest, $"{mirror}/{path}", sha1, ct: ct);
                     return;
                 }
                 catch (Exception) when (!ct.IsCancellationRequested) { }
@@ -375,7 +374,7 @@ namespace OrangLauncher.Backend
                 var name = $"{obj.Hash[..2]}/{obj.Hash}";
                 var dest = Downloader.Inside(_path.AssetsObjects, name);
                 if (!Downloader.IsValid(dest, null, obj.Size))
-                    await Downloader.GetAsync(ResourcesUrl + name, dest, obj.Hash, ct: ct);
+                    await Downloader.IfMissingAsync(dest, ResourcesUrl + name, obj.Hash, ct: ct);
             }, ct);
         }
         private string ExtractNatives(VersionMeta meta, string versionId)
