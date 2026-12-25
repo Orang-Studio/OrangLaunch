@@ -401,7 +401,6 @@ namespace OrangLauncher.Managers
         private async Task<int> DownloadCurseForgeFilesAsync(List<JsonNode> required, MinecraftInstance instance)
         {
             if (required.Count == 0) return 0;
-            if (!CurseForgeClient.CanDownload) return required.Count;
             var ids = required.Select(f => long.TryParse(f["fileID"]?.ToString(), out var id) ? id : 0).Where(id => id > 0).ToList();
             var files = new List<ModrinthVersion>();
             try

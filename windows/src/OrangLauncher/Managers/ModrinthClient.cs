@@ -64,7 +64,7 @@ namespace OrangLauncher.Managers
         private static readonly HttpClient Http = CreateClient();
         private static HttpClient CreateClient()
         {
-            var c = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            var c = new HttpClient(WebHandler.Create()) { Timeout = TimeSpan.FromSeconds(30) };
             c.DefaultRequestHeaders.Add("User-Agent", "Orang-Studio/OrangLaunch (https://github.com/Orang-Studio/OrangLaunch)");
             return c;
         }

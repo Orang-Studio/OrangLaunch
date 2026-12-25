@@ -9,7 +9,7 @@ namespace OrangLauncher.Backend
         private static readonly HttpClient Http = CreateClient();
         private static HttpClient CreateClient()
         {
-            var client = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
+            var client = new HttpClient(Managers.WebHandler.Create()) { Timeout = TimeSpan.FromMinutes(2) };
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "OrangLauncher");
             return client;
         }

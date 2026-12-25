@@ -232,8 +232,6 @@ namespace OrangLauncher
             ContentInstanceComboBox.SelectedIndex = matchIdx >= 0 ? matchIdx + 1 : 0;
             if (ContentSourceComboBox.Items.Count > 1 && ContentSourceComboBox.Items[1] is ComboBoxItem horizonMarketItem)
                 horizonMarketItem.Visibility = LauncherSettings.RustMinecraftEnabled ? Visibility.Visible : Visibility.Collapsed;
-            if (ContentSourceComboBox.Items.Count > 2 && ContentSourceComboBox.Items[2] is ComboBoxItem curseForgeItem)
-                curseForgeItem.Visibility = CurseForgeClient.CanDownload ? Visibility.Visible : Visibility.Collapsed;
             if (_contentInitialized) FillContentFilters();
         }
 

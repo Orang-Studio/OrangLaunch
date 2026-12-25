@@ -59,7 +59,7 @@ namespace OrangLauncher
             if (string.IsNullOrEmpty(iconUrl)) return;
             try
             {
-                using var client = new HttpClient();
+                using var client = new HttpClient(Managers.WebHandler.Create());
                 client.DefaultRequestHeaders.Add("User-Agent", "OrangLauncher/1.0 (github.com/Orang-Studio/OrangLaunch)");
                 var data = await client.GetByteArrayAsync(iconUrl);
                 var bitmap = new BitmapImage();

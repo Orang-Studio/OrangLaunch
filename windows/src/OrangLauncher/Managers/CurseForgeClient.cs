@@ -11,11 +11,9 @@ namespace OrangLauncher.Managers
         private const int FilePageSize = 50;
         private static readonly string ApiKey = Environment.GetEnvironmentVariable("CURSEFORGE_API_KEY")?.Trim() ?? "";
         private static readonly HttpClient Http = CreateClient();
-        // Windows 7 shares no cipher with the CurseForge file servers
-        public static bool CanDownload => !WindowsInfo.IsBefore10;
         private static HttpClient CreateClient()
         {
-            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            var client = new HttpClient(WebHandler.Create()) { Timeout = TimeSpan.FromSeconds(30) };
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "OrangLauncher");
             if (ApiKey.Length > 0) client.DefaultRequestHeaders.TryAddWithoutValidation("x-api-key", ApiKey);
             return client;
