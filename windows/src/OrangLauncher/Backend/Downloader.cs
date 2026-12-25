@@ -5,7 +5,7 @@ namespace OrangLauncher.Backend
     public static class Downloader
     {
         private const int Attempts = 4;
-        private static readonly TimeSpan StallLimit = TimeSpan.FromSeconds(60);
+        public static TimeSpan StallLimit { get; set; } = TimeSpan.FromSeconds(60);
         private static readonly HttpClient Http = CreateClient();
         private static HttpClient CreateClient()
         {
@@ -79,6 +79,10 @@ namespace OrangLauncher.Backend
                     {
                         await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt - 1)), ct);
                     }
+                    catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+                    {
+                        throw new TimeoutException($"The download stopped: {url}", ex);
+                    }
                 }
             }
             finally
@@ -114,7 +118,7 @@ namespace OrangLauncher.Backend
                 done += read;
                 progress?.Invoke(done, total);
             }
-            ct.ThrowIfCancellationRequested();
+            stall.Token.ThrowIfCancellationRequested();
             if (total >= 0 && done != total)
                 throw new InvalidDataException($"Incomplete download: {url}");
         }
