@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net8.0;net48</TargetFrameworks>
+    <Nullable>annotations</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <App>..\..\src\OrangLauncher\</App>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
+    <LangVersion>14</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+    <PackageReference Include="fNbt" Version="2.1.0" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' != 'net48'">
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <PackageReference Include="System.Text.Json" Version="8.0.6" />
+    <PackageReference Include="Polyfill" Version="11.4.5" PrivateAssets="all" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Security" />
+  </ItemGroup>
+  <!-- everything that does not need WPF -->
+  <ItemGroup>
+    <Compile Include="$(App)Backend\*.cs;$(App)Models\*.cs;$(App)Managers\*.cs" LinkBase="App"
+             Exclude="$(App)Managers\LaunchService.cs;$(App)Managers\ModpackImporter.cs;$(App)Managers\InstanceExporter.cs;$(App)Managers\LegacySkinProxy.cs;$(App)Managers\SkinService.cs;$(App)Managers\TExtension.cs;$(App)Managers\ThemeManager.cs;$(App)Managers\WebView2Helper.cs;$(App)Managers\WindowStyleManager.cs" />
+  </ItemGroup>
+</Project>

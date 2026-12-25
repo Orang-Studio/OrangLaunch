@@ -8,4 +8,7 @@
       <Platform Solution="*|x86" Project="x86" />
     </Project>
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/OrangLauncher.Tests/OrangLauncher.Tests.csproj" />
+  </Folder>
 </Solution>
