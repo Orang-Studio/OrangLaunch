@@ -44,7 +44,7 @@ jobs:
         run: |
           $v = "${{ steps.version.outputs.version }}"
           $existing = @(gh release view "$v" --repo "${{ github.repository }}" --json assets -q '.assets[].name' 2>$null)
-          $missing = @("launcher_x86_win_$v.zip", "launcher_arm64_win_$v.zip", "OrangLauncher-Windows-$v.msi", "launcher_x86_win7_$v.zip", "OrangLauncher-Windows7-$v.msi") | Where-Object { $existing -notcontains $_ }
+          $missing = @("launcher_x86_win_$v.zip", "launcher_arm64_win_$v.zip", "OrangLauncher-Windows-$v.msi", "launcher_x86_win7_$v.zip") | Where-Object { $existing -notcontains $_ }
           if ($missing.Count -gt 0) {
             "should_publish=true" >> $env:GITHUB_OUTPUT
             Write-Host "Missing from release ${v}: $($missing -join ', ') - will publish"
@@ -96,17 +96,13 @@ jobs:
         shell: pwsh
         run: |
           $v = "${{ steps.version.outputs.version }}"
-          foreach ($build in @('x86', 'OrangLauncher-Windows', 'false'), @('win7', 'OrangLauncher-Windows7', 'true')) {
-            $folder, $name, $old = $build
-            Remove-Item wix/build -Recurse -Force -ErrorAction SilentlyContinue
-            New-Item -ItemType Directory -Force wix/build | Out-Null
-            Copy-Item publish/$folder/* wix/build/ -Recurse
-            dotnet build wix/installer/OrangLauncher.wixproj -c Release -p:ProductVersion=$v -p:Windows7=$old
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $msi = Get-ChildItem wix/installer/bin -Recurse -Filter "$name.msi" | Select-Object -First 1
-            if (-not $msi) { throw "$name.msi not found" }
-            Copy-Item $msi.FullName "$name-$v.msi"
-          }
+          New-Item -ItemType Directory -Force wix/build | Out-Null
+          Copy-Item publish/x86, publish/win7 wix/build/ -Recurse
+          dotnet build wix/installer/OrangLauncher.wixproj -c Release -p:ProductVersion=$v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $msi = Get-ChildItem wix/installer/bin -Recurse -Filter "OrangLauncher-Windows.msi" | Select-Object -First 1
+          if (-not $msi) { throw "OrangLauncher-Windows.msi not found" }
+          Copy-Item $msi.FullName "OrangLauncher-Windows-$v.msi"
 
       - name: Upload to GitHub release
         if: steps.check.outputs.should_publish == 'true'
@@ -122,7 +118,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           $existing = @(gh release view "$v" --repo $repo --json assets -q '.assets[].name')
-          $files = @("launcher_x86_win_$v.zip", "launcher_arm64_win_$v.zip", "OrangLauncher-Windows-$v.msi", "launcher_x86_win7_$v.zip", "OrangLauncher-Windows7-$v.msi") | Where-Object { $existing -notcontains $_ }
+          $files = @("launcher_x86_win_$v.zip", "launcher_arm64_win_$v.zip", "OrangLauncher-Windows-$v.msi", "launcher_x86_win7_$v.zip") | Where-Object { $existing -notcontains $_ }
           if ($files.Count -gt 0) { gh release upload "$v" @files --repo $repo }
           exit $LASTEXITCODE
 

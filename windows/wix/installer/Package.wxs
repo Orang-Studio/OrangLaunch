@@ -13,7 +13,28 @@
     <MajorUpgrade
       AllowSameVersionUpgrades="yes"
       DowngradeErrorMessage="A newer version of [ProductName] is already installed. Please uninstall it first." />
-    <?ifdef Windows7 ?>
+    <!-- only Windows 10 and newer have this value (Wine says 6 for older ones), VersionNT says 8.1 there -->
+    <Property Id="WINDOWS10">
+      <RegistrySearch
+        Id="Windows10RegistrySearch"
+        Root="HKLM"
+        Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+        Name="CurrentMajorVersionNumber"
+        Type="raw"
+        Bitness="always64" />
+      <RegistrySearch
+        Id="Windows10RegistrySearch32"
+        Root="HKLM"
+        Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+        Name="CurrentMajorVersionNumber"
+        Type="raw" />
+    </Property>
+    <!-- updates stay in the folder that was chosen the first time -->
+    <Property Id="PREVIOUSFOLDER">
+      <ComponentSearch Id="PreviousFolderSearch" Guid="c40b4841-e8f9-47f6-871e-68da71c5d49a" Type="directory" />
+    </Property>
+    <SetProperty Action="UsePreviousFolder" Id="INSTALLFOLDER" Value="[PREVIOUSFOLDER]" After="AppSearch" Condition="PREVIOUSFOLDER AND NOT INSTALLFOLDER" />
+    <SetProperty Action="UseDefaultFolder" Id="INSTALLFOLDER" Value="[ProgramFilesFolder]OrangLauncher\" Before="CostInitialize" Condition="NOT INSTALLFOLDER" />
     <Property Id="NETFX48">
       <RegistrySearch
         Id="NetFx48RegistrySearch"
@@ -23,16 +44,12 @@
         Type="raw" />
     </Property>
     <Launch
-      Condition="Installed OR NETFX48 &gt;= &quot;#528040&quot;"
-      Message="OrangLauncher needs .NET Framework 4.8. Install it from https://dotnet.microsoft.com/download/dotnet-framework/net48 and run this installer again." />
-    <?else?>
-    <!-- Windows 10 reports itself as 8.1 here, so 8.1 is not blocked -->
-    <Launch
-      Condition="Installed OR VersionNT &gt;= 603"
-      Message="This installer needs Windows 10 or newer. For Windows 7 and 8 get OrangLauncher-Windows7 from https://github.com/Orang-Studio/OrangLaunch/releases" />
-    <?endif?>
+      Condition="Installed OR (WINDOWS10 AND WINDOWS10 &lt;&gt; &quot;#6&quot;) OR NETFX48 &gt;= &quot;#528040&quot;"
+      Message="OrangLauncher needs .NET Framework 4.8 on this Windows. Install it from https://dotnet.microsoft.com/download/dotnet-framework/net48 and run this installer again." />
+    <!-- replace files even when the version there is newer, both versions share the folder -->
+    <Property Id="REINSTALLMODE" Value="amus" />
     <MediaTemplate EmbedCab="yes" />
-    <Icon Id="OrangLauncherIcon.ico" SourceFile="../build/Other/images/orange.ico" />
+    <Icon Id="OrangLauncherIcon.ico" SourceFile="../build/x86/Other/images/orange.ico" />
     <Property Id="ARPPRODUCTICON" Value="OrangLauncherIcon.ico" />
     <Property Id="ARPHELPLINK"    Value="https://github.com/Orang-Studio/OrangLaunch" />
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
@@ -79,8 +96,11 @@
     <StandardDirectory Id="ProgramFilesFolder">
       <Directory Id="INSTALLFOLDER" Name="OrangLauncher">
         <Directory Id="WEBVIEW2DIR" Name="OrangLauncher.exe.WebView2" />
+        <Directory Id="OLDFOLDER" Name="win7" />
       </Directory>
     </StandardDirectory>
+    <!-- the own name keeps the component ids apart, the files go next to the others -->
+    <SetProperty Id="OLDFOLDER" Value="[INSTALLFOLDER]" After="CostInitialize" />
     <StandardDirectory Id="DesktopFolder" />
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="OrangStartMenuFolder" Name="OrangLauncher" />
@@ -92,11 +112,29 @@
       <ComponentRef      Id="CmpWebView2DirPermissions" />
       <ComponentRef      Id="CmpInstalledMarker"        />
     </Feature>
+    <Feature Id="ModernFeature" Title="OrangLauncher for Windows 10 and 11" Level="1">
+      <Level Value="0" Condition="NOT Installed AND (NOT WINDOWS10 OR WINDOWS10 = &quot;#6&quot;)" />
+      <ComponentGroupRef Id="ModernFiles" />
+    </Feature>
+    <Feature Id="OldFeature" Title="OrangLauncher for Windows 7, 8 and 8.1" Level="1">
+      <Level Value="0" Condition="NOT Installed AND WINDOWS10 AND WINDOWS10 &lt;&gt; &quot;#6&quot;" />
+      <ComponentGroupRef Id="OldFiles" />
+    </Feature>
   </Package>
   <Fragment>
     <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
-      <Files Include="../build/**" />
+      <Files Include="../build/x86/Other/**" Subdirectory="Other" />
       <Files Include="assets/MicrosoftEdgeWebview2Setup.exe" />
+    </ComponentGroup>
+    <ComponentGroup Id="ModernFiles" Directory="INSTALLFOLDER">
+      <Files Include="../build/x86/**">
+        <Exclude Files="../build/x86/Other/**" />
+      </Files>
+    </ComponentGroup>
+    <ComponentGroup Id="OldFiles" Directory="OLDFOLDER">
+      <Files Include="../build/win7/**">
+        <Exclude Files="../build/win7/Other/**" />
+      </Files>
     </ComponentGroup>
   </Fragment>
   <Fragment>

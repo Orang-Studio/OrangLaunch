@@ -307,11 +307,9 @@ Same(Downloader.FixUrl("http://maven.minecraftforge.net/a.jar"), "https://maven.
 True(LwjglVersions.IsVersion("3.4.3-mojang"));
 True(!LwjglVersions.IsVersion("../3.4.3"));
 
-// which installer an update takes
-True(UpdateManager.IsInstallerFor("OrangLauncher-Windows7-10.1.0.msi", true));
-True(!UpdateManager.IsInstallerFor("OrangLauncher-Windows7-10.1.0.msi", false));
-True(UpdateManager.IsInstallerFor("OrangLauncher-10.1.0.msi", false));
-True(!UpdateManager.IsInstallerFor("launcher_x86_win7_10.1.0.zip", true));
+// which file an update takes
+True(UpdateManager.IsInstaller("OrangLauncher-Windows-10.1.0.msi"));
+True(!UpdateManager.IsInstaller("launcher_x86_win7_10.1.0.zip"));
 
 // sign in pages
 Same(MicrosoftAuthManager.QueryValue("https://login.live.com/oauth20_desktop.srf?code=M.C5+x%20y&lc=1", "code"), "M.C5 x y");

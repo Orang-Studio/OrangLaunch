@@ -36,13 +36,11 @@ namespace OrangLauncher.Managers
             foreach (var asset in assets.EnumerateArray())
             {
                 var name = asset.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
-                if (IsInstallerFor(name, WindowsInfo.IsBefore10)) return true;
+                if (IsInstaller(name)) return true;
             }
             return false;
         }
-        public static bool IsInstallerFor(string assetName, bool oldWindows)
-            => assetName.EndsWith(".msi", StringComparison.OrdinalIgnoreCase)
-               && assetName.Contains("Windows7", StringComparison.OrdinalIgnoreCase) == oldWindows;
+        public static bool IsInstaller(string assetName) => assetName.EndsWith(".msi", StringComparison.OrdinalIgnoreCase);
         public static event Action<string>? ProgressChanged;
         public static event Action<int>? ProgressPercentChanged;
         private static void ReportProgress(string message)
@@ -114,7 +112,7 @@ namespace OrangLauncher.Managers
                     foreach (var asset in assets.EnumerateArray())
                     {
                         var assetName = asset.GetProperty("name").GetString() ?? "";
-                        if (IsInstallerFor(assetName, WindowsInfo.IsBefore10))
+                        if (IsInstaller(assetName))
                         {
                             result.DownloadUrl = asset.GetProperty("browser_download_url").GetString() ?? "";
                             result.AssetName = assetName;
@@ -143,7 +141,7 @@ namespace OrangLauncher.Managers
                 return false;
             }
             if (string.IsNullOrEmpty(updateInfo.DownloadUrl) ||
-                !updateInfo.AssetName.EndsWith(".msi", StringComparison.OrdinalIgnoreCase))
+                !IsInstaller(updateInfo.AssetName))
             {
                 ReportProgress("No MSI installer found, opening the download page...");
                 OpenReleasePage(updateInfo);

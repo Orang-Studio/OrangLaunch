@@ -12,9 +12,9 @@ Minecraft launcher designed from Mojang old launcher and remade to today's stand
 | --- | --- | --- |
 | 10 and 11 (x86, x64) | OrangLauncher-Windows-x.x.x.msi | launcher_x86_win_x.x.x.zip |
 | 10 and 11 (arm64) | | launcher_arm64_win_x.x.x.zip |
-| 7 SP1, 8 and 8.1 (x86, x64) | OrangLauncher-Windows7-x.x.x.msi | launcher_x86_win7_x.x.x.zip |
+| 7 SP1, 8 and 8.1 (x86, x64) | OrangLauncher-Windows-x.x.x.msi | launcher_x86_win7_x.x.x.zip |
 
-All files are on the [releases page](https://github.com/Orang-Studio/OrangLaunch/releases).
+The installer is the same file for every Windows and picks the right version by itself. All files are on the [releases page](https://github.com/Orang-Studio/OrangLaunch/releases).
 
 ## Windows 7, 8 and 8.1
 This build is new and was not tested on a real Windows 7 PC yet.
