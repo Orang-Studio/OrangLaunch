@@ -2066,7 +2066,7 @@ namespace OrangLauncher
                     catch (Exception ex)
                     {
                         LogMessage($"WebView2 initialization failed: {ex.Message}");
-                        ApplyNewsBrowser("native");
+                        WebView2Helper.Works = false;
                     }
                 }
             }
@@ -2081,6 +2081,7 @@ namespace OrangLauncher
             try
             {
                 string url = "https://oranges.lt/launcher.html";
+                if (browser != "ie" && !WebView2Helper.Works) browser = "native";
                 if (browser == "native")
                 {
                     try { NewsWebBrowser.Navigate("about:blank"); } catch { }
