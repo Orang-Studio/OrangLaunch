@@ -39,13 +39,14 @@
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.1518.46" />
     <PackageReference Include="SkiaSharp" Version="3.116.1" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageReference Include="System.Text.Json" Version="8.0.6" />
     <PackageReference Include="Polyfill" Version="11.4.5" PrivateAssets="all" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Security" />
-    <Reference Include="System.Windows.Forms" />
+    <ProjectReference Include="..\Aero2\Aero2.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="TargetFramework;Platform;RuntimeIdentifier;SelfContained" OutputItemType="EmbeddedResource" LogicalName="Aero2.dll" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="..\..\assets\Other\**" LinkBase="Other">

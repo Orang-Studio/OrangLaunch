@@ -21,6 +21,9 @@ namespace OrangLauncher
             NetworkProxy.Apply();
             AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception ex) WriteCrash("fatal", ex); };
             TaskScheduler.UnobservedTaskException += (_, e) => { WriteCrash("task", e.Exception); e.SetObserved(); };
+#if NETFRAMEWORK
+            ControlTheme.UseWindows10();
+#endif
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
             app.DispatcherUnhandledException += (s, e) =>
             {
