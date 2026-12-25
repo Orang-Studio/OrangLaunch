@@ -163,10 +163,6 @@ namespace OrangLauncher.Backend
         {
             try
             {
-                var lower = javaPath.ToLowerInvariant();
-                if (lower.Contains("x86") || lower.Contains("i386") || lower.Contains("x86-32") ||
-                    lower.Contains("jre_x86") || lower.Contains("jre-x86"))
-                    return true;
                 if (File.Exists(javaPath))
                 {
                     using var fs = new FileStream(javaPath, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -179,6 +175,8 @@ namespace OrangLauncher.Backend
                     ushort machine = br.ReadUInt16();
                     return machine == 0x014C;
                 }
+                var lower = javaPath.ToLowerInvariant();
+                return lower.Contains("x86") || lower.Contains("i386");
             }
             catch { }
             return false;
