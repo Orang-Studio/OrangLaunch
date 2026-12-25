@@ -88,6 +88,18 @@ namespace OrangLauncher.Managers
             }
             return null;
         }
+        public static void SwapFolder(string stage, string installDir, string old)
+        {
+            if (Directory.Exists(old)) Directory.Delete(old, true);
+            // a running game keeps its files open, the move then fails and the old Java stays
+            if (Directory.Exists(installDir)) Directory.Move(installDir, old);
+            try { Directory.Move(stage, installDir); }
+            catch when (Directory.Exists(old))
+            {
+                Directory.Move(old, installDir);
+                throw;
+            }
+        }
         public static async Task InstallJavaAsync(int majorVersion, JavaArchitecture? architecture = null)
         {
             var arch = ResolveArchitecture(majorVersion, architecture);
@@ -113,15 +125,7 @@ namespace OrangLauncher.Managers
                 ReportPercent(75);
                 if (Directory.Exists(stage)) Directory.Delete(stage, true);
                 await Task.Run(() => ZipFile.ExtractToDirectory(zip, stage));
-                if (Directory.Exists(old)) Directory.Delete(old, true);
-                // a running game keeps its files open, the move then fails and the old Java stays
-                if (Directory.Exists(installDir)) Directory.Move(installDir, old);
-                try { Directory.Move(stage, installDir); }
-                catch when (Directory.Exists(old))
-                {
-                    Directory.Move(old, installDir);
-                    throw;
-                }
+                SwapFolder(stage, installDir, old);
                 ReportProgress($"{label} installed successfully!");
                 ReportPercent(100);
             }
