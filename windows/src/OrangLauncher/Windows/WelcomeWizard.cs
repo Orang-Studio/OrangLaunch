@@ -88,7 +88,7 @@ namespace OrangLauncher
             {
                 var dot = (TextBlock)_dots.Children[i];
                 if (i == _page) dot.SetResourceReference(TextBlock.ForegroundProperty, "AccentPrimaryBrush");
-                else if (_completed[i]) dot.SetResourceReference(TextBlock.ForegroundProperty, "FgSecondaryBrush");
+                else if (i < _page) dot.SetResourceReference(TextBlock.ForegroundProperty, "FgSecondaryBrush");
                 else dot.SetResourceReference(TextBlock.ForegroundProperty, "FgTertiaryBrush");
             }
             _backBtn.IsEnabled = _page > 0;
