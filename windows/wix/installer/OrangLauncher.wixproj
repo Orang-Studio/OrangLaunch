@@ -2,6 +2,7 @@
 <Project Sdk="WixToolset.Sdk/7.0.1">
   <PropertyGroup>
     <OutputName>OrangLauncher-Windows</OutputName>
+    <OutputName Condition="'$(Windows7)' == 'true'">OrangLauncher-Windows7</OutputName>
     <Platform>x86</Platform>
     <Configurations>Release</Configurations>
     <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
@@ -11,6 +12,7 @@
     <SuppressValidation>true</SuppressValidation>
     <ProductVersion Condition="'$(ProductVersion)' == ''">$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\..\version.txt').Trim())</ProductVersion>
     <DefineConstants>$(DefineConstants);ProductVersion=$(ProductVersion)</DefineConstants>
+    <DefineConstants Condition="'$(Windows7)' == 'true'">$(DefineConstants);Windows7=1</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="WixToolset.UI.wixext"   Version="7.0.1" />
