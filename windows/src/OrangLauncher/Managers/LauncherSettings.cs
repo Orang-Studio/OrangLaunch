@@ -90,7 +90,7 @@ namespace OrangLauncher.Managers
         }
         public static bool DiscordRpcEnabled { get => GetBool("discordRpcEnabled", true); set => Set("discordRpcEnabled", value); }
         public static bool DeleteTelemetryOnStartup { get => GetBool("deleteTelemetryOnStartup", false); set => Set("deleteTelemetryOnStartup", value); }
-        public static bool ModernTitleBar { get => GetBool("modernTitleBar", false); set => Set("modernTitleBar", value); }
+        public static bool ModernTitleBar { get => !WindowsInfo.IsBefore10 && GetBool("modernTitleBar", false); set => Set("modernTitleBar", value); }
         public static bool DebugModeEnabled { get => GetBool("debugModeEnabled", false); set => Set("debugModeEnabled", value); }
         public static bool UseDiscreteGpu { get => GetBool("useDiscreteGpu", false); set => Set("useDiscreteGpu", value); }
         public static string ProxyUrl { get => GetString("proxyUrl"); set => Set("proxyUrl", value); }
@@ -109,6 +109,6 @@ namespace OrangLauncher.Managers
             return types;
         }
         public static string NewsBrowser { get => GetString("newsBrowser", "webview2"); set => Set("newsBrowser", value); }
-        public static bool RustMinecraftEnabled { get => GetBool("rustMinecraftEnabled", false); set => Set("rustMinecraftEnabled", value); }
+        public static bool RustMinecraftEnabled { get => !WindowsInfo.IsBefore10 && GetBool("rustMinecraftEnabled", false); set => Set("rustMinecraftEnabled", value); }
     }
 }

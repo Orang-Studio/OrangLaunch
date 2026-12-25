@@ -29,7 +29,7 @@ namespace OrangLauncher.Managers
         private static IEnumerable<string> Format(string xml)
         {
             var head = xml[..Math.Max(0, xml.IndexOf('>'))];
-            var attrs = Attr.Matches(head).ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value);
+            var attrs = Attr.Matches(head).Cast<Match>().ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value);
             var time = "";
             if (attrs.TryGetValue("timestamp", out var ts) && long.TryParse(ts, out var ms))
                 time = DateTimeOffset.FromUnixTimeMilliseconds(ms).ToLocalTime().ToString("HH:mm:ss");

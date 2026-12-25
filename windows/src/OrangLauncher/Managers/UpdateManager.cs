@@ -12,6 +12,7 @@ namespace OrangLauncher.Managers
         public string ReleaseName { get; set; } = "";
         public string AssetName { get; set; } = "";
         public long FileSize { get; set; }
+        public string? Sha256 { get; set; }
         public string ReleaseUrl { get; set; } = "";
     }
     public static class UpdateManager
@@ -35,10 +36,13 @@ namespace OrangLauncher.Managers
             foreach (var asset in assets.EnumerateArray())
             {
                 var name = asset.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
-                if (name.EndsWith(".msi", StringComparison.OrdinalIgnoreCase)) return true;
+                if (IsInstallerFor(name, WindowsInfo.IsBefore10)) return true;
             }
             return false;
         }
+        public static bool IsInstallerFor(string assetName, bool oldWindows)
+            => assetName.EndsWith(".msi", StringComparison.OrdinalIgnoreCase)
+               && assetName.Contains("Windows7", StringComparison.OrdinalIgnoreCase) == oldWindows;
         public static event Action<string>? ProgressChanged;
         public static event Action<int>? ProgressPercentChanged;
         private static void ReportProgress(string message)
@@ -110,10 +114,12 @@ namespace OrangLauncher.Managers
                     foreach (var asset in assets.EnumerateArray())
                     {
                         var assetName = asset.GetProperty("name").GetString() ?? "";
-                        if (assetName.EndsWith(".msi", StringComparison.OrdinalIgnoreCase))
+                        if (IsInstallerFor(assetName, WindowsInfo.IsBefore10))
                         {
                             result.DownloadUrl = asset.GetProperty("browser_download_url").GetString() ?? "";
                             result.AssetName = assetName;
+                            var digest = asset.TryGetProperty("digest", out var digestProp) ? digestProp.GetString() : null;
+                            if (digest?.StartsWith("sha256:") == true) result.Sha256 = digest[7..];
                             result.FileSize = asset.TryGetProperty("size", out var sizeProp) ? sizeProp.GetInt64() : 0;
                             break;
                         }
@@ -147,28 +153,13 @@ namespace OrangLauncher.Managers
             {
                 ReportProgress("Downloading update...");
                 ReportProgressPercent(0);
-                var tempPath = Path.Combine(Path.GetTempPath(), updateInfo.AssetName);
-                using var client = new HttpClient();
-                client.DefaultRequestHeaders.Add("User-Agent", "OrangLauncher/" + CurrentVersion);
-                using var response = await client.GetAsync(updateInfo.DownloadUrl, HttpCompletionOption.ResponseHeadersRead);
-                response.EnsureSuccessStatusCode();
-                var totalBytes = response.Content.Headers.ContentLength ?? updateInfo.FileSize;
-                using var contentStream = await response.Content.ReadAsStreamAsync();
-                using var fileStream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true);
-                var buffer = new byte[8192];
-                var totalRead = 0L;
-                int bytesRead;
-                while ((bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length)) > 0)
+                var tempPath = Path.Combine(Path.GetTempPath(), Path.GetFileName(updateInfo.AssetName));
+                await Backend.Downloader.GetAsync(updateInfo.DownloadUrl, tempPath, updateInfo.Sha256, updateInfo.FileSize, (done, total) =>
                 {
-                    await fileStream.WriteAsync(buffer, 0, bytesRead);
-                    totalRead += bytesRead;
-                    if (totalBytes > 0)
-                    {
-                        var percent = (int)(totalRead * 100 / totalBytes);
-                        ReportProgressPercent(percent);
-                        ReportProgress($"Downloading... {totalRead / 1024 / 1024:F1} MB / {totalBytes / 1024 / 1024:F1} MB");
-                    }
-                }
+                    if (total <= 0) return;
+                    ReportProgressPercent((int)(done * 100 / total));
+                    ReportProgress($"Downloading... {done / 1024 / 1024:F1} MB / {total / 1024 / 1024:F1} MB");
+                });
                 ReportProgress("Download complete. Starting installer...");
                 ReportProgressPercent(100);
                 var startInfo = new ProcessStartInfo

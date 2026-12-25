@@ -259,8 +259,8 @@ namespace OrangLauncher.Managers
         }
         private static int CompareNumeric(string a, string b)
         {
-            var na = System.Text.RegularExpressions.Regex.Matches(a, @"\d+").Select(m => long.Parse(m.Value)).ToList();
-            var nb = System.Text.RegularExpressions.Regex.Matches(b, @"\d+").Select(m => long.Parse(m.Value)).ToList();
+            var na = System.Text.RegularExpressions.Regex.Matches(a, @"\d+").Cast<System.Text.RegularExpressions.Match>().Select(m => long.Parse(m.Value)).ToList();
+            var nb = System.Text.RegularExpressions.Regex.Matches(b, @"\d+").Cast<System.Text.RegularExpressions.Match>().Select(m => long.Parse(m.Value)).ToList();
             for (int i = 0; i < Math.Max(na.Count, nb.Count); i++)
             {
                 var x = i < na.Count ? na[i] : -1;

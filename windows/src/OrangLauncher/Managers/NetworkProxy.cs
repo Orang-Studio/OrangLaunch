@@ -8,12 +8,12 @@ namespace OrangLauncher.Managers
             var url = LauncherSettings.ProxyUrl.Trim();
             if (string.IsNullOrEmpty(url))
             {
-                HttpClient.DefaultProxy = WebRequest.GetSystemWebProxy();
+                Use(WebRequest.GetSystemWebProxy());
                 return (true, LocalizationManager.GetString("QT_PROXY_CLEARED", "Proxy cleared."));
             }
             try
             {
-                HttpClient.DefaultProxy = Create(url);
+                Use(Create(url));
                 return (true, LocalizationManager.T("QT_PROXY_ACTIVE", "Launcher downloads go through {proxy}", ("proxy", Mask(url))));
             }
             catch (Exception ex)
@@ -21,10 +21,25 @@ namespace OrangLauncher.Managers
                 return (false, ex.Message);
             }
         }
+        private static void Use(IWebProxy proxy)
+        {
+#if NETFRAMEWORK
+            WebRequest.DefaultWebProxy = proxy;
+#else
+            HttpClient.DefaultProxy = proxy;
+#endif
+        }
         private static WebProxy Create(string url)
         {
             if (!url.Contains("://")) url = "http://" + url;
             var uri = new Uri(url);
+#if NETFRAMEWORK
+            if (uri.Scheme != "http")
+                throw new NotSupportedException(LocalizationManager.T("PROXY_ONLY_HTTP", "Proxy type '{scheme}' does not work on this Windows. Use http://.", ("scheme", uri.Scheme)));
+#else
+            if (uri.Scheme is not ("http" or "https" or "socks4" or "socks4a" or "socks5" or "socks5h"))
+                throw new NotSupportedException(LocalizationManager.T("QT_PROXY_BAD_SCHEME", "Unsupported proxy type '{scheme}'. Use http://, https://, socks5:// or socks5h://.", ("scheme", uri.Scheme)));
+#endif
             var proxy = new WebProxy(new Uri($"{uri.Scheme.Replace("socks5h", "socks5")}://{uri.Host}:{uri.Port}"));
             if (!string.IsNullOrEmpty(uri.UserInfo))
             {
@@ -44,14 +59,11 @@ namespace OrangLauncher.Managers
         }
         public static async Task<(bool Ok, string Message)> TestAsync(string url)
         {
+            if (string.IsNullOrWhiteSpace(url))
+                return (false, LocalizationManager.GetString("QT_PROXY_EMPTY", "Enter a proxy address first."));
             try
             {
-                var handler = new HttpClientHandler();
-                if (!string.IsNullOrWhiteSpace(url))
-                {
-                    handler.Proxy = Create(url.Trim());
-                    handler.UseProxy = true;
-                }
+                var handler = new HttpClientHandler { Proxy = Create(url.Trim()), UseProxy = true };
                 using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(12) };
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 using var resp = await client.GetAsync("https://api.modrinth.com/v2/tag/loader");
