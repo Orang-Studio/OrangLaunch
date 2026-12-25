@@ -86,7 +86,8 @@ namespace OrangLauncher.Managers
         {
             lock (Found)
                 if (Found.TryGetValue((major, arch), out var known)) return known;
-            var result = WindowsInfo.IsBefore10 ? null : await TryAsync(() => AdoptiumAsync(major, arch, ct), ct);
+            // Adoptium stopped making 32-bit builds, its last ones are old
+            var result = WindowsInfo.IsBefore10 || arch == JavaArchitecture.X86 ? null : await TryAsync(() => AdoptiumAsync(major, ct), ct);
             result ??= await TryAsync(() => LibericaAsync(major, arch, ct), ct);
             if (result != null)
                 lock (Found) Found[(major, arch)] = result;
@@ -107,11 +108,11 @@ namespace OrangLauncher.Managers
             using var response = await Http.GetAsync(url, ct);
             return response.IsSuccessStatusCode ? await response.Content.ReadAsStringAsync() : null;
         }
-        private static async Task<JavaDownload?> AdoptiumAsync(int major, JavaArchitecture arch, CancellationToken ct)
+        private static async Task<JavaDownload?> AdoptiumAsync(int major, CancellationToken ct)
         {
             foreach (var bundle in Bundles(major))
             {
-                var json = await ReadAsync($"https://api.adoptium.net/v3/assets/latest/{major}/hotspot?os=windows&architecture={(arch == JavaArchitecture.X86 ? "x32" : "x64")}&image_type={bundle}", ct);
+                var json = await ReadAsync($"https://api.adoptium.net/v3/assets/latest/{major}/hotspot?os=windows&architecture=x64&image_type={bundle}", ct);
                 if (json != null && ParseAdoptium(json) is { } found) return found;
             }
             return null;
