@@ -13,18 +13,18 @@ namespace OrangLauncher.Managers
 {
     public static class WebHandler
     {
-        public static bool IsCurseForge(Uri uri) => uri.Scheme == "https"
-            && new[] { "forgecdn.net", "curseforge.com", "curse.tools" }.Any(h => uri.Host.Equals(h, StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith("." + h, StringComparison.OrdinalIgnoreCase));
+        public static bool NeedsOwnTls(Uri uri) => uri.Scheme == "https"
+            && new[] { "cdn.modrinth.com", "forgecdn.net", "curseforge.com", "curse.tools" }.Any(h => uri.Host.Equals(h, StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith("." + h, StringComparison.OrdinalIgnoreCase));
 #if !NETFRAMEWORK
         public static HttpMessageHandler Create() => new HttpClientHandler();
 #else
-        public static HttpMessageHandler Create() => WindowsInfo.IsBefore10 ? new CurseForgeHandler() : new HttpClientHandler();
-        // Windows 7 to 8.1 share no cipher with the CurseForge servers, so those get an own TLS
-        public sealed class CurseForgeHandler : HttpClientHandler
+        public static HttpMessageHandler Create() => WindowsInfo.IsBefore10 ? new OwnTlsHandler() : new HttpClientHandler();
+        // Windows 7 to 8.1 share no cipher with the CurseForge servers and Modrinth files, so those get an own TLS
+        public sealed class OwnTlsHandler : HttpClientHandler
         {
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
             {
-                for (int hop = 0; hop < 8 && IsCurseForge(request.RequestUri); hop++)
+                for (int hop = 0; hop < 8 && NeedsOwnTls(request.RequestUri); hop++)
                 {
                     var body = request.Content == null ? null : await request.Content.ReadAsByteArrayAsync();
                     var response = await Task.Run(() => Fetch(request, body, ct), ct);

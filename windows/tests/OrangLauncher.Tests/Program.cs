@@ -59,9 +59,10 @@ True(!VxKex.IsKexSwitch(0, "kexdll.dll"));
 True(!VxKex.IsKexSwitch(0x100, null));
 True(!VxKex.RunHelper(["pack.mrpack"]));
 // only CurseForge gets the own TLS
-True(WebHandler.IsCurseForge(new Uri("https://mediafilez.forgecdn.net/files/1")));
-True(!WebHandler.IsCurseForge(new Uri("https://notforgecdn.net/files/1")));
-True(!WebHandler.IsCurseForge(new Uri("https://cdn.modrinth.com/data")));
+True(WebHandler.NeedsOwnTls(new Uri("https://mediafilez.forgecdn.net/files/1")));
+True(!WebHandler.NeedsOwnTls(new Uri("https://notforgecdn.net/files/1")));
+True(WebHandler.NeedsOwnTls(new Uri("https://cdn.modrinth.com/data")));
+True(!WebHandler.NeedsOwnTls(new Uri("https://api.modrinth.com/v2")));
 Same(string.Join(",", JavaReleases.MajorsFor(windows7)), "8,17,21,25");
 Same(string.Join(",", JavaReleases.MajorsFor(windows10)), "8,17,21,25,27");
 True(JavaReleases.Exists(21, JavaArchitecture.X86));
