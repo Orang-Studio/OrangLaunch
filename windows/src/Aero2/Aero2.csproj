@@ -2,7 +2,7 @@
   <!-- the Windows 10 look of WPF controls, .NET 4.8 does not have it on Windows 7, from github.com/dotnet/wpf v8.0.11 -->
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
-    <AssemblyName>PresentationFramework.Aero2</AssemblyName>
+    <AssemblyName>Aero2</AssemblyName>
     <RootNamespace>Microsoft.Windows.Themes</RootNamespace>
     <LangVersion>12</LangVersion>
     <UseWPF>true</UseWPF>
