@@ -6,7 +6,7 @@ namespace OrangLauncher
         [STAThread]
         public static void Main(string[] args)
         {
-            if (GameBarFix.IsNoopLaunch(args)) return;
+            if (GameBarFix.IsNoopLaunch(args) || VxKex.RunHelper(args)) return;
 #if NETFRAMEWORK
             // Windows 7 has TLS 1.2 but leaves it off
             if (WindowsInfo.IsBefore10) System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;

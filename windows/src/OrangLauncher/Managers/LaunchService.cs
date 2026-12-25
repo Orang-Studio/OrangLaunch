@@ -10,6 +10,7 @@ namespace OrangLauncher.Managers
         public UserProfile Account { get; init;} = null!;
         public string? QuickPlayServer { get; init;}
         public bool GlobalDiscreteGpu { get; init;}
+        public Func<string, bool>? Ask { get; init;}
     }
     public sealed class LaunchResult
     {
@@ -166,7 +167,10 @@ namespace OrangLauncher.Managers
             var requiredJava = baseMeta.JavaVersion?.MajorVersion ?? JavaResolver.RequiredJavaFor(instance.Version);
             if (JavaResolver.WhyUnsupported(instance.Version, requiredJava) is { } reason)
                 throw new NotSupportedException(reason);
-            if (WindowsInfo.IsBefore10 && requiredJava > 21)
+            var needsVxKex = VxKex.IsNeeded(requiredJava);
+            if (needsVxKex && !VxKex.IsInstalled && request.Ask?.Invoke(LocalizationManager.T("VXKEX_ASK", "Minecraft {version} needs VxKex to run on Windows 7. Install it?", ("version", instance.Version))) != true)
+                throw new NotSupportedException(LocalizationManager.T("VXKEX_REFUSED", "Minecraft {version} cannot start without VxKex.", ("version", instance.Version)));
+            if (WindowsInfo.IsBefore10 && requiredJava > 21 && !needsVxKex)
                 L($"[Launcher] {LocalizationManager.T("GAME_OLD_WINDOWS_WARNING", "Mojang does not support Minecraft {version} on this Windows, it may not start.", ("version", instance.Version))}");
             string javaPath;
             if (!string.IsNullOrWhiteSpace(instance.JavaPath) && File.Exists(instance.JavaPath))
@@ -178,6 +182,18 @@ namespace OrangLauncher.Managers
             }
             L($"[Java] Using: {javaPath}");
             ct.ThrowIfCancellationRequested();
+            if (needsVxKex && VxKex.MayChange(javaPath, JavaManager.GetJavaInstallDir()))
+            {
+                P(6, LocalizationManager.GetString("VXKEX_PREPARING", "Preparing VxKex..."));
+                bool on;
+                try { on = await VxKex.TurnOnAsync(javaPath, L, ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    L($"[VxKex] {ex.Message}");
+                    throw new Exception(LocalizationManager.GetString("VXKEX_FAILED", "VxKex could not be set up. Check your internet connection and try again."));
+                }
+                if (!on) throw new NotSupportedException(LocalizationManager.T("VXKEX_REFUSED", "Minecraft {version} cannot start without VxKex.", ("version", instance.Version)));
+            }
             var versionId = instance.Version;
             if (!instance.IsVanilla)
             {

@@ -125,7 +125,9 @@ namespace OrangLauncher.Managers
                 ReportPercent(75);
                 if (Directory.Exists(stage)) Directory.Delete(stage, true);
                 await Task.Run(() => ZipFile.ExtractToDirectory(zip, stage));
-                SwapFolder(stage, installDir, old);
+                // the zip has one folder named after the version, without it javaw.exe keeps its place after updates
+                var inside = Directory.GetFileSystemEntries(stage);
+                SwapFolder(inside.Length == 1 && Directory.Exists(inside[0]) ? inside[0] : stage, installDir, old);
                 ReportProgress($"{label} installed successfully!");
                 ReportPercent(100);
             }

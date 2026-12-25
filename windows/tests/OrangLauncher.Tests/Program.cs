@@ -44,6 +44,24 @@ True(JavaResolver.WhyUnsupported("26.1", 25, windows7, true) == null);
 True(JavaResolver.WhyUnsupported("26.1", 25, windows7, false)!.Contains("64-bit"));
 True(JavaResolver.WhyUnsupported("30.1", 27, windows7, true)!.Contains("Windows 10"));
 True(JavaResolver.WhyUnsupported("30.1", 27, windows10, true) == null);
+// VxKex only for 26.x on 64-bit Windows 7 and only for our own Java
+True(VxKex.IsNeeded(25, windows7, true));
+True(!VxKex.IsNeeded(21, windows7, true));
+True(!VxKex.IsNeeded(25, windows7, false));
+True(!VxKex.IsNeeded(25, new Version(6, 3, 9600), true));
+True(!VxKex.IsNeeded(25, windows10, true));
+var javaDir = Path.Combine(Path.GetTempPath(), "java");
+True(VxKex.MayChange(Path.Combine(javaDir, "java-25-x64", "bin", "javaw.exe"), javaDir));
+True(!VxKex.MayChange(Path.Combine(javaDir + "-own", "bin", "javaw.exe"), javaDir));
+True(!VxKex.MayChange(Path.Combine(javaDir, "..", "bin", "javaw.exe"), javaDir));
+True(VxKex.IsKexSwitch(0x100, "other.dll KexDll.dll"));
+True(!VxKex.IsKexSwitch(0, "kexdll.dll"));
+True(!VxKex.IsKexSwitch(0x100, null));
+True(!VxKex.RunHelper(["pack.mrpack"]));
+// only CurseForge gets the own TLS
+True(WebHandler.IsCurseForge(new Uri("https://mediafilez.forgecdn.net/files/1")));
+True(!WebHandler.IsCurseForge(new Uri("https://notforgecdn.net/files/1")));
+True(!WebHandler.IsCurseForge(new Uri("https://cdn.modrinth.com/data")));
 Same(string.Join(",", JavaReleases.MajorsFor(windows7)), "8,17,21,25");
 Same(string.Join(",", JavaReleases.MajorsFor(windows10)), "8,17,21,25,27");
 True(JavaReleases.Exists(21, JavaArchitecture.X86));

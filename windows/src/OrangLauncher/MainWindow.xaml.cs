@@ -917,7 +917,8 @@ namespace OrangLauncher
                     Instance = instance,
                     Account = account,
                     QuickPlayServer = quickPlay,
-                    GlobalDiscreteGpu = LauncherSettings.UseDiscreteGpu
+                    GlobalDiscreteGpu = LauncherSettings.UseDiscreteGpu,
+                    Ask = question => Dispatcher.Invoke(() => OlMessageBox.Show(this, question, "VxKex", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
                 }));
                 StatusText = L("QT_GAME_EXITED", "Game exited ({code})", ("code", result.ExitCode));
                 if (result.Started && result.ExitCode != 0 && result.CrashReportPath != null)
@@ -1480,7 +1481,7 @@ namespace OrangLauncher
                 DebugModeCheckBox.Checked += DebugModeCheckBox_Checked;
                 DebugModeCheckBox.Unchecked += DebugModeCheckBox_Unchecked;
                 if (WindowsInfo.IsBefore10)
-                    foreach (var box in new[] { ModernTitleBarCheckBox, SuppressGameBarCheckBox, RustMinecraftCheckBox })
+                    foreach (var box in new[] { SuppressGameBarCheckBox, RustMinecraftCheckBox })
                         ((FrameworkElement)((FrameworkElement)box.Parent).Parent).Visibility = Visibility.Collapsed;
                 SuppressGameBarCheckBox.IsChecked = GameBarFix.Enabled;
                 SuppressGameBarCheckBox.Checked += (s, e) => { GameBarFix.Enabled = true; GameBarFix.Apply(true); };
