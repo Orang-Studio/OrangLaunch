@@ -190,6 +190,10 @@ try
         catch (Exception ex) { error = ex.GetType().Name; }
         Same(error, "TimeoutException");
         True(clock.Elapsed < TimeSpan.FromSeconds(30));
+        using var stop = new CancellationTokenSource(300);
+        try { await Downloader.GetAsync($"http://{stuck}/file", Path.Combine(home, "download", "stuck.bin"), ct: stop.Token); }
+        catch (OperationCanceledException) { error = "stopped"; }
+        Same(error, "stopped");
         Same(Directory.GetFiles(Path.Combine(home, "download")).Length, 1);
         host.Stop();
     }
