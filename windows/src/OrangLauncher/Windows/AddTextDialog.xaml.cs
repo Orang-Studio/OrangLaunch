@@ -14,7 +14,7 @@ namespace OrangLauncher
             CancelButton.Content = Managers.LocalizationManager.GetString("CANCEL", "Cancel");
             InputTextBox.Text = defaultValue;
             InputTextBox.SelectAll();
-            InputTextBox.Focus();
+            Loaded += (_, _) => InputTextBox.Focus();
         }
         private void OkButton_Click(object sender, RoutedEventArgs e)
         {
