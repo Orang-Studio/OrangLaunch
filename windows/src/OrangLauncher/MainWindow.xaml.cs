@@ -248,6 +248,9 @@ namespace OrangLauncher
             Current = this;
             UiKit.Owner = this;
             InitializeComponent();
+            // small screens, the title bar was above the top edge
+            Height = Math.Min(Height, SystemParameters.WorkArea.Height);
+            Width = MinWidth = Math.Min(MinWidth, SystemParameters.WorkArea.Width);
             OlChrome.AddHelpButton(this, UpdateManager.OpenGitHubPage);
             OlChrome.Apply(this);
             WebView2Helper.Prepare(NewsWebView);

@@ -118,7 +118,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           $existing = @(gh release view "$v" --repo $repo --json assets -q '.assets[].name')
-          $files = @("launcher_x86_win_$v.zip", "launcher_arm64_win_$v.zip", "OrangLauncher-Windows-$v.msi", "launcher_x86_win7_$v.zip") | Where-Object { $existing -notcontains $_ }
+          $files = @("launcher_x86_win_$v.zip", "launcher_arm64_win_$v.zip", "OrangLauncher-Windows-$v.msi", "launcher_x86_win7_$v.zip" | Where-Object { $existing -notcontains $_ })
           if ($files.Count -gt 0) { gh release upload "$v" @files --repo $repo }
           exit $LASTEXITCODE
 

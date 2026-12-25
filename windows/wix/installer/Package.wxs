@@ -31,7 +31,7 @@
     </Property>
     <!-- updates stay in the folder that was chosen the first time -->
     <Property Id="PREVIOUSFOLDER">
-      <ComponentSearch Id="PreviousFolderSearch" Guid="c40b4841-e8f9-47f6-871e-68da71c5d49a" Type="directory" />
+      <ComponentSearch Id="PreviousFolderSearch" Guid="c40b4841-e8f9-47f6-871e-68da71c5d49a" Type="file" />
     </Property>
     <SetProperty Action="UsePreviousFolder" Id="INSTALLFOLDER" Value="[PREVIOUSFOLDER]" After="AppSearch" Condition="PREVIOUSFOLDER AND NOT INSTALLFOLDER" />
     <SetProperty Action="UseDefaultFolder" Id="INSTALLFOLDER" Value="[ProgramFilesFolder]OrangLauncher\" Before="CostInitialize" Condition="NOT INSTALLFOLDER" />
