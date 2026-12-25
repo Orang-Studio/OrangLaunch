@@ -159,6 +159,115 @@ try
     Same(Directory.GetFiles(Path.Combine(home, "download")).Length, 1);
     listener.Stop();
 
+    // servers that stop answering in the middle
+    async Task<(string Url, System.Net.Sockets.TcpListener Listener)> Serve(byte[] answer, bool hang)
+    {
+        await Task.Yield();
+        var host = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        host.Start();
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                var client = await host.AcceptTcpClientAsync();
+                var stream = client.GetStream();
+                await stream.ReadAsync(new byte[4096], 0, 4096);
+                await stream.WriteAsync(answer, 0, answer.Length);
+                if (!hang) client.Dispose();
+            }
+        });
+        return ($"127.0.0.1:{((System.Net.IPEndPoint)host.LocalEndpoint).Port}", host);
+    }
+    Downloader.StallLimit = TimeSpan.FromSeconds(1);
+    foreach (var head in new[] { "Content-Length: 5\r\n\r\nhe", "Transfer-Encoding: chunked\r\n\r\n2\r\nhe\r\n" })
+    {
+        var (stuck, host) = await Serve(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\n" + head), true);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var error = "";
+        try { await Downloader.GetAsync($"http://{stuck}/file", Path.Combine(home, "download", "stuck.bin")); }
+        catch (Exception ex) { error = ex.GetType().Name; }
+        Same(error, "TimeoutException");
+        True(clock.Elapsed < TimeSpan.FromSeconds(30));
+        Same(Directory.GetFiles(Path.Combine(home, "download")).Length, 1);
+        host.Stop();
+    }
+
+    // launcher updates with a wrong hash never reach the installer
+    typeof(UpdateManager).GetField("_isInstalled", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.SetValue(null, true);
+    var updateSteps = new List<string>();
+    UpdateManager.ProgressChanged += updateSteps.Add;
+    var (site, siteHost) = await Serve(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"), false);
+    var update = new UpdateInfo { UpdateAvailable = true, DownloadUrl = $"http://{site}/a.msi", AssetName = $"orang-test-{Guid.NewGuid():N}.msi", Sha256 = new string('a', 64), FileSize = 5 };
+    True(!await UpdateManager.DownloadAndInstallUpdateAsync(update));
+    True(updateSteps.Last().StartsWith("Download failed: Damaged download"));
+    True(!File.Exists(Path.Combine(Path.GetTempPath(), update.AssetName)));
+    siteHost.Stop();
+
+    // server answers that are too big, too short or fine
+    byte[] Status(int length, string body) => [0, 0, .. Enumerable.Range(0, 5).Select(i => (byte)((length >> (7 * i)) & 0x7F | (i < 4 ? 0x80 : 0))), .. Encoding.UTF8.GetBytes(body)];
+    foreach (var (answer, online) in new[] { (Status(int.MaxValue, "{}"), -1), (Status((1 << 21) + 1, "{}"), -1), (Status(-1, "{}"), -1), (Status(1 << 21, "{}"), -1), (Status(24, """{"players":{"online":7}}"""), 7) })
+    {
+        var (address, host) = await Serve(answer, false);
+        var before = GC.GetTotalMemory(true);
+        Same((await ServerPinger.PingAsync(address))?.Online ?? -1, online);
+        True(GC.GetTotalMemory(false) - before < 16 << 20);
+        host.Stop();
+    }
+
+    // two installs at once keep their own files
+    using (var first = new InstallerFiles("forge"))
+    {
+        using (var second = new InstallerFiles("forge"))
+        {
+            Put(first.Path("installer.jar"), "first");
+            Put(second.Path("installer.jar"), "second");
+        }
+        Same(File.ReadAllText(first.Path("installer.jar")), "first");
+    }
+
+    // an own Java with the CVE gets the safety option
+    foreach (var (version, option) in new[] { ("21.0.12", "-XX:-UseBASE64Intrinsics"), ("21.0.13.1", ""), ("22.0.2", "-XX:-UseBASE64Intrinsics"), ("1.8.0_402", "") })
+    {
+        Put(Path.Combine(home, "own", version, "release"), $"JAVA_VERSION=\"{version}\"");
+        Same(string.Join(" ", JavaReleases.MitigationArgs(Path.Combine(home, "own", version, "bin", "javaw.exe"))), option);
+    }
+
+    // 32-bit Java gets 1024 MB at most, the folder name does not matter
+    async Task<string> Command(string version, MLaunchOption launch, string folder = "")
+        => MinecraftLauncher.FormatCommandLine((await new MinecraftLauncher(path) { LwjglFolder = folder }.BuildProcessAsync(version, launch)).StartInfo);
+    string Exe(string folder, ushort machine)
+    {
+        var program = new byte[80];
+        BitConverter.GetBytes((ushort)0x5A4D).CopyTo(program, 0);
+        BitConverter.GetBytes(64).CopyTo(program, 60);
+        BitConverter.GetBytes(0x4550).CopyTo(program, 64);
+        BitConverter.GetBytes(machine).CopyTo(program, 68);
+        var exe = Path.Combine(home, folder, "javaw.exe");
+        Put(exe);
+        File.WriteAllBytes(exe, program);
+        return exe;
+    }
+    True((await Command("1.21", new() { JavaPath = Exe("jre 32", 0x014C), GameDirectory = game, MaximumRamMb = 4096 })).Contains("-Xmx1024m"));
+    True((await Command("1.21", new() { JavaPath = Exe("jre 32", 0x014C), GameDirectory = game, MaximumRamMb = 768 })).Contains("-Xmx768m"));
+    True((await Command("1.21", new() { JavaPath = Exe("jre-x86_64", 0x8664), GameDirectory = game, MaximumRamMb = 4096 })).Contains("-Xmx4096m"));
+
+    // own LWJGL files, also for games with LWJGL 2
+    var own = Path.Combine(home, "own lwjgl");
+    foreach (var name in new[] { "lwjgl.jar", "glfw.dll", "OpenAL.dll" }) Put(Path.Combine(own, name));
+    Put(Library("org.lwjgl.lwjgl:lwjgl:2.9.4"));
+    Put(path.GetVersionJsonPath("1.8.9"), """{"id":"1.8.9","mainClass":"Main","minecraftArguments":"","libraries":[{"name":"org.lwjgl.lwjgl:lwjgl:2.9.4"},{"name":"com.example:lib:1"}]}""");
+    foreach (var (version, stock) in new[] { ("1.21", "org.lwjgl:lwjgl:3.3.3"), ("1.8.9", "org.lwjgl.lwjgl:lwjgl:2.9.4") })
+    {
+        True((await Command(version, new() { JavaPath = "javaw.exe", GameDirectory = game })).Contains(Library(stock)));
+        var changed = await Command(version, new() { JavaPath = "javaw.exe", GameDirectory = game }, own);
+        True(changed.Contains(Path.Combine(own, "lwjgl.jar")));
+        True(!changed.Contains(Library(stock)));
+    }
+    var native = new InstanceOptions { LwjglFolder = own, GlfwPath = Path.Combine(own, "glfw.dll"), OpenAlPath = Path.Combine(own, "OpenAL.dll") };
+    Same(string.Join("|", GameArguments.LwjglArgs(native)), $"-Dorg.lwjgl.librarypath={own}|-Dorg.lwjgl.glfw.libname={native.GlfwPath}|-Dorg.lwjgl.openal.libname={native.OpenAlPath}");
+    native.GlfwPath = native.OpenAlPath = native.LwjglFolder = Path.Combine(home, "missing");
+    Same(GameArguments.LwjglArgs(native).Count(), 0);
+
     // a Java update that cannot be finished
     Put(Path.Combine(home, "java", "version"), "old");
     Throws<DirectoryNotFoundException>(() => JavaManager.SwapFolder(Path.Combine(home, "java.new"), Path.Combine(home, "java"), Path.Combine(home, "java.old")));
